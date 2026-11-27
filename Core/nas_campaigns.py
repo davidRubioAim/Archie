@@ -57,6 +57,30 @@ def raices():
     return env or list(NAS_ROOTS)
 
 
+def _contar_en(ed):
+    """Nº de ficheros con etiqueta (LOGO/ANIM/BG/CB) en una carpeta Elements y sus subcarpetas. Bloqueante."""
+    n = [0]
+
+    def rec(path, depth):
+        try:
+            entradas = list(os.scandir(path))
+        except OSError:
+            return
+        for e in entradas:
+            if e.name.startswith((".", "_", "$", "#")):
+                continue
+            try:
+                if e.is_dir():
+                    if depth < ELEMENTS_DEPTH and e.name.strip().upper() not in IGNORAR_SUB:
+                        rec(e.path, depth + 1)
+                elif e.name.lower().endswith(EXTENSIONES_ELEMENTS) and detectar_tipo(e.name):
+                    n[0] += 1
+            except OSError:
+                pass
+    rec(ed, 1)
+    return n[0]
+
+
 def _isdir_timeout(path, timeout=PROBE_TIMEOUT):
     res = [False]
     t = threading.Thread(target=lambda: res.__setitem__(0, os.path.isdir(path)), daemon=True)
@@ -164,6 +188,7 @@ class NasIndex:
             return False
         brands = os.path.join(root, BRANDS_DIR)
         codes, brand_dirs, titles = {}, {}, {}
+        repetidos = {}   # v1.11: código -> todas sus carpetas, cuando hay más de una
         t0 = time.time()
         n_dirs = [0]
 
@@ -181,6 +206,8 @@ class NasIndex:
                     if code not in codes:
                         codes[code] = e.path
                         titles[code] = titulo
+                    else:
+                        repetidos.setdefault(code, [(codes[code], titles[code])]).append((e.path, titulo))
                     brand_dirs.setdefault(code[:4], brand_path or path)
                 elif depth < SCAN_DEPTH and not e.name.startswith((".", "$", "#")):
                     recorrer(e.path, depth + 1, brand_path or e.path)
@@ -189,6 +216,16 @@ class NasIndex:
             self.log(f"  [NAS] No se puede listar {brands}")
             return False
         recorrer(brands, 1, None)
+        # v1.11: si hay varias carpetas con el mismo código (p. ej. 'MAST-UEFA-260402' vieja, solo con PSDs, y
+        # 'MAST-UEFA-260402 - CLICK TO PAY' con los vídeos), se usa la que tiene ELEMENTS (la que más tenga).
+        for code, candidatas in repetidos.items():
+            _ceder_paso()
+            cuentas = [(_contar_en(os.path.join(ruta, *ELEMENTS_REL)), i) for i, (ruta, _) in enumerate(candidatas)]
+            n, i = max(cuentas, key=lambda c: (c[0], -c[1]))
+            if n > 0:
+                codes[code], titles[code] = candidatas[i]
+            self.log(f"  [NAS] {code}: {len(candidatas)} carpetas con el mismo código; se usa "
+                     f"'{os.path.basename(codes[code])}' ({n} ELEMENTS)")
         with self.lock:
             self.root, self.codes, self.brand_dirs, self.titles = root, codes, brand_dirs, titles
             self.scanned_at = time.strftime("%Y-%m-%d %H:%M")
@@ -211,28 +248,7 @@ class NasIndex:
     def contar_elements(self, code):
         """Nº de .mov con etiqueta (LOGO/ANIM/BG/CB) en Output\\Elements y sus subcarpetas. Bloqueante."""
         ed = self.elements_dir(code) if self.carpeta(code) else None
-        if not ed:
-            return 0
-        n = [0]
-
-        def rec(path, depth):
-            try:
-                entradas = list(os.scandir(path))
-            except OSError:
-                return
-            for e in entradas:
-                if e.name.startswith((".", "_", "$", "#")):
-                    continue
-                try:
-                    if e.is_dir():
-                        if depth < ELEMENTS_DEPTH and e.name.strip().upper() not in IGNORAR_SUB:
-                            rec(e.path, depth + 1)
-                    elif e.name.lower().endswith(EXTENSIONES_ELEMENTS) and detectar_tipo(e.name):
-                        n[0] += 1
-                except OSError:
-                    pass
-        rec(ed, 1)
-        return n[0]
+        return _contar_en(ed) if ed else 0
 
     def marcar_elements(self, code, n):
         with self.lock:
