@@ -269,7 +269,7 @@ class NasIndex:
             self.marcar_elements(code, n)
             hechas[0] += 1
             self.revisando = (hechas[0], total)
-            if progreso and (hechas[0] % 40 == 0 or hechas[0] == total):
+            if progreso and (hechas[0] % 8 == 0 or hechas[0] == total):   # v1.11: el contador sube a menudo
                 progreso(hechas[0], total)
         t0 = time.time()
         with ThreadPoolExecutor(max_workers=ELEMENTS_WORKERS) as ex:

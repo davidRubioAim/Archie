@@ -85,6 +85,7 @@ def _imagen_pill(texto, color, w, h, ss=4):
 
 
 TREE_ROWS = 7
+TAM_TEXTO = 11   # v1.11: tamaño del texto de las listas de CAMPAIGNS (antes 9)
 
 # v1.02: scrollbars de las listas con los colores del Design System AIM 2026 (escala Magenta / Grey)
 SCROLL_TRACK = "#F5F6FB"        # fondo de la barra (gris claro de la app)
@@ -141,7 +142,7 @@ class CampaignPanel:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        fuente = tkfont.Font(f, family="Figtree", size=9)
+        fuente = tkfont.Font(f, family="Figtree", size=TAM_TEXTO)   # v1.11: 9 -> 11
         self._fuente = fuente
         alto_fila = fuente.metrics("linespace") + 6
         w_code = fuente.measure("ADID-RMXX-261001") + 18
@@ -153,7 +154,7 @@ class CampaignPanel:
         w_status = pill_w + 16
         style.configure("Archie.Treeview", font=fuente, rowheight=alto_fila, background=app.c_white,
                         fieldbackground=app.c_white, foreground=app.c_text_dark, borderwidth=0)
-        style.configure("Archie.Treeview.Heading", font=(fuente.actual("family"), 9, "bold"), background=app.c_light_grey,
+        style.configure("Archie.Treeview.Heading", font=(fuente.actual("family"), TAM_TEXTO, "bold"), background=app.c_light_grey,
                         foreground=app.c_text_dark, relief="flat")
         style.map("Archie.Treeview", background=[("selected", app.c_light_magenta)],
                   foreground=[("selected", app.c_text_dark)])
@@ -181,15 +182,15 @@ class CampaignPanel:
                                          command=self.reescanear)
         self.btn_refresh.grid(row=0, column=2, padx=(6, 0))
         self.lbl_hint = tk.Label(self.entry_code, text="🔍 Type a campaign code (e.g. ABNB-LIGA) to find it on the NAS",
-                                 fg="#9A9A9A", bg=app.c_white, font=(fuente.actual("family"), 9), anchor="w")
+                                 fg="#9A9A9A", bg=app.c_white, font=(fuente.actual("family"), TAM_TEXTO), anchor="w")
         self.lbl_hint.place(x=10, rely=0.5, anchor="w")
         self.lbl_hint.bind("<Button-1>", lambda e: self.entry_code.focus_set())
 
         mid = ctk.CTkFrame(f, fg_color="transparent")
         mid.pack(fill="both", expand=True, padx=5)   # v1.02: las listas crecen con el divisor de MEDIA ASSETS
         mid.grid_rowconfigure(0, weight=1)
-        mid.grid_columnconfigure(0, weight=1)
-        mid.grid_columnconfigure(2, weight=1)
+        mid.grid_columnconfigure(0, weight=1, uniform="listas")   # v1.11: ON THE NAS y CAMPAIGN CODES igual de anchas
+        mid.grid_columnconfigure(2, weight=1, uniform="listas")
 
         # --- izquierda: campañas en el NAS
         left = ctk.CTkFrame(mid, fg_color="transparent")
@@ -218,7 +219,7 @@ class CampaignPanel:
         sl.pack(side="right", fill="y")
         self.tree_l.tag_configure("added", foreground="#B0B0B0")
         self.tree_l.tag_configure("noelem", foreground="#C98A8A")
-        self.lbl_left_hint = tk.Label(lw, text="", fg="#A0A0A0", bg=app.c_white, font=(fuente.actual("family"), 9),
+        self.lbl_left_hint = tk.Label(lw, text="", fg="#A0A0A0", bg=app.c_white, font=(fuente.actual("family"), TAM_TEXTO),
                                       wraplength=220, justify="center")
 
         # --- centro: botones
@@ -250,7 +251,7 @@ class CampaignPanel:
         sr.pack(side="right", fill="y")
         self.tree_r.tag_configure("active", background="#FDEAF4")
         self.lbl_drop_hint = tk.Label(rw, text="Drag campaigns here", fg="#A0A0A0",
-                                      bg=app.c_white, font=(fuente.actual("family"), 9))
+                                      bg=app.c_white, font=(fuente.actual("family"), TAM_TEXTO))
         self.lbl_drop_hint.place(relx=0.5, rely=0.55, anchor="center")
 
         # --- abajo: estado (v0.94: sin Mark as reviewed / Export ready campaigns ni el aviso de los JSON)
@@ -328,10 +329,17 @@ class CampaignPanel:
     def _revisar_elements(self):
         """v0.97: qué campañas del NAS tienen ELEMENTS (en el hilo del escaneo; la lista se refresca a ratos)."""
         try:
-            self.nas.revisar_elements(progreso=lambda h, t: self.app.after(0, self._filtrar_pronto))
+            self.nas.revisar_elements(progreso=lambda h, t: self.app.after(0, self._progreso_elements, h, t))
         except Exception as e:
             log_error(f"[Campañas] revisando ELEMENTS del NAS: {e}")
         self.app.after(0, self._filtrar)
+
+    def _progreso_elements(self, hechas, total):
+        """v1.11: el contador (XX/total) sube a menudo; la lista se rehace de vez en cuando."""
+        if not self._consulta():
+            self.lbl_left.configure(text=f"ON THE NAS ({hechas}/{total})")
+        if hechas % 40 < 8 or hechas == total:
+            self._filtrar_pronto()
 
     def _filtrar_pronto(self):
         if self._refresco_l is None:
@@ -375,13 +383,14 @@ class CampaignPanel:
         if keep:
             tl.selection_set(keep)
         rev = self.nas.revisando
-        extra = f" · checking Elements {rev[0]}/{rev[1]}…" if rev else ""
         if q:
             self.lbl_left.configure(text=f"ON THE NAS ({n})")
+        elif rev:   # v1.11: mientras se revisan los ELEMENTS, solo el contador (un texto largo movía el bloque)
+            self.lbl_left.configure(text=f"ON THE NAS ({rev[0]}/{rev[1]})")
         elif solo:
-            self.lbl_left.configure(text=f"ON THE NAS ({n} with Elements){extra}")
+            self.lbl_left.configure(text=f"ON THE NAS ({n} with Elements)")
         else:
-            self.lbl_left.configure(text=f"ON THE NAS ({len(disp)}){extra}")
+            self.lbl_left.configure(text=f"ON THE NAS ({len(disp)})")
         if not disp:
             txt = ("Scanning the NAS…" if self.nas.scanned_at is None else
                    "No campaign folders found on the NAS.\nPress ↺ to scan again.")
