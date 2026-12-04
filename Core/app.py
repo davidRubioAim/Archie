@@ -4,6 +4,7 @@ from tkinterdnd2 import TkinterDnD, DND_FILES
 import os
 import sys
 import json
+import duraciones  # v1.16: versiones de 10 / 15 / 20 / 30 s y remap de tiempo
 import copy
 import math
 import traceback
@@ -635,6 +636,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         self.lbl_mega_strip = ctk.CTkLabel(sys_header, text="MEGA STRIP · no stack", font=ctk.CTkFont(size=11, weight="bold"),
                                            text_color="#F1C40F")
         self._mega_strip_visible = False
+        # v1.16: versión de duración usada y su factor ("ANIM A 15 s ×1 → 15 s")
+        self.lbl_remap = ctk.CTkLabel(sys_header, text="", font=ctk.CTkFont(size=11, weight="bold"),
+                                      text_color="#2CC985")
         ctk.CTkButton(sys_header, text="+ Zoom", width=50, height=20, fg_color="#2b2b2b", hover_color="#3a3a3a", border_width=1, border_color="gray", command=self.zoom_in_sys).pack(side="right", padx=5)
         ctk.CTkButton(sys_header, text="- Zoom", width=50, height=20, fg_color="#2b2b2b", hover_color="#3a3a3a", border_width=1, border_color="gray", command=self.zoom_out_sys).pack(side="right", padx=5)
         ctk.CTkButton(sys_header, text="Fit", width=40, height=20, fg_color="#2b2b2b", hover_color="#3a3a3a", border_width=1, border_color="gray", command=self.fit_sys).pack(side="right", padx=10)
@@ -1349,7 +1353,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
 
         # --- SYSTEM FILE SETUP ---
         ctk.CTkLabel(self.col_right, text="SYSTEM FILE SETUP", font=ctk.CTkFont(size=14, weight="bold"), text_color=self.c_magenta).pack(anchor="w", padx=20, pady=(5, 5))
-        fields_system = [("Canvas Width (px)", "Canvas Width"), ("Canvas Height (px)", "Canvas Height"), ("Right Mask (px)", "Canvas Mask"), ("Offset X (px)", "Offset X"), ("Offset Y (px)", "Offset Y"), ("Frame Rate (fps)", "FPS")]
+        fields_system = [("Canvas Width (px)", "Canvas Width"), ("Canvas Height (px)", "Canvas Height"), ("Right Mask (px)", "Canvas Mask"), ("Offset X (px)", "Offset X"), ("Offset Y (px)", "Offset Y"), ("Frame Rate (fps)", "FPS"), ("Duration (s)", "Duration")]
         for label_text, key in fields_system:
             ctk.CTkLabel(self.col_right, text=label_text, anchor="w", font=ctk.CTkFont(size=11, weight="bold")).pack(padx=20, pady=(1, 0), fill="x")
             entry = ctk.CTkEntry(self.col_right, height=22)
@@ -2752,6 +2756,31 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             return 25
         return int(fps) if fps == int(fps) else fps
 
+    def duracion_actual(self):
+        """v1.16: Duration (s) del estadio (columna de la hoja) o None si no la tiene."""
+        try:
+            return duraciones.objetivo_de(self.inputs["Duration"].get())
+        except KeyError:
+            return None
+
+    def _mostrar_remap(self, datos):
+        """v1.16: 'ANIM A 10 s ×1.25 → 8 s' junto al título del System File Preview (amarillo = REVIEW)."""
+        lbl = getattr(self, "lbl_remap", None)
+        if lbl is None:
+            return
+        remap = (datos or {}).get("remap") or {}
+        texto = remap.get("resumen") or ""
+        if remap.get("review"):
+            texto = "⚠ REVIEW · " + texto
+        if texto:
+            lbl.configure(text=texto, text_color="#F1C40F" if remap.get("review") else "#2CC985")
+            if not lbl.winfo_ismapped():
+                lbl.pack(side="left", padx=(12, 0))
+            for a in remap.get("avisos") or []:
+                debug(f"[Duraciones] {a}")
+        elif lbl.winfo_ismapped():
+            lbl.pack_forget()
+
     def _config_ui(self):
         """Config de calcular_layout_data con lo que hay ahora en Manual Edit (v0.58: sacado de calcular_layout)."""
         return {
@@ -3260,6 +3289,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                                  "stadium": self.stadium_selector_global.get(),
                                  "config": {"margin": margin}}
                 res["fps"] = self.fps_actual()  # v0.57: fps del render, de la columna FPS de la hoja
+                # v1.16: versión de duración de cada ELEMENT (10 / 15 / 20 / 30 s) para la Duration (s) del estadio
+                duraciones.aplicar(res, self.duracion_actual())
                 # NUEVO BLOQUE: system_file para After Effects
                 sys_w = int(self.inputs["Canvas Width"].get() or 3840)
                 sys_h = int(self.inputs["Canvas Height"].get() or 2160)
@@ -3474,14 +3505,17 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         if "stretch_fit_15" in warnings:
             self.lbl_warning.configure(text="⚠️ WARNING: Stretch Fit ha deformado los elementos más del 15%!")
 
-    def _archivos_preview(self):
-        valid_anims = [f for f in self.archivos_cargados.get("anim_zones", []) if f is not None]
-        if not valid_anims and self.archivos_cargados.get("anim_zone"): valid_anims = [self.archivos_cargados["anim_zone"]]
+    def _archivos_preview(self, datos=None):
+        # v1.16: con versiones de duración, la preview usa las versiones elegidas (las del render)
+        fuente = (datos or {}).get("archivos_fuente") if (datos or {}).get("remap") else None
+        fuente = fuente or self.archivos_cargados
+        valid_anims = [f for f in fuente.get("anim_zones", []) if f is not None]
+        if not valid_anims and fuente.get("anim_zone"): valid_anims = [fuente["anim_zone"]]
         return {
             "anims": valid_anims,
-            "static_logo": self.archivos_cargados.get("static_logo"),
-            "background": self.archivos_cargados.get("background"),
-            "center_board": self.archivos_cargados.get("center_board"),
+            "static_logo": fuente.get("static_logo"),
+            "background": fuente.get("background"),
+            "center_board": fuente.get("center_board"),
         }
 
     @staticmethod
@@ -3577,8 +3611,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                 "row_idx": getattr(self, "preview_row_idx", None),
                 "show_cb": self.show_cb_var.get() and datos.get("config", {}).get("show_cb", True),
                 "gl_offset_pct": self.offset_slider.get() / 100.0,
-                "files": self._archivos_preview(),
+                "files": self._archivos_preview(datos),
             }
+            self._mostrar_remap(datos)   # v1.16
             mega = es_mega_strip(w_total, h_total, params["sys_w"], params["sys_h"])   # v1.15
             self._mostrar_mega_strip(mega, (datos.get("system_file") or {}).get("sectores") if mega else None)
             if params["sys_w"] - params["sys_mask"] <= 0: raise ValueError("Mask > Width")
@@ -3997,7 +4032,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         negras = edge_de(datos).get("zonas_negras")
         # v0.98: 2 rows -> en la arquitectura las Goal Lines solo muestran la 1st row
         segmentos = [s + (v,) for s, v in zip(segmentos, franjas_arquitectura(datos, h_total))]
-        escena = Escena(static_res, restar_zonas(segmentos, negras), h_total, instancias, videos)
+        # v1.16: remap de tiempo (versiones de duración): velocidad por vídeo y duración del estadio
+        remap_kw = {"velocidad": datos.get("velocidad"), "duracion": datos.get("duracion_forzada")}             if datos.get("remap") else {}
+        escena = Escena(static_res, restar_zonas(segmentos, negras), h_total, instancias, videos, **remap_kw)
         if os.getenv("ARCHIE_DUMP_ESCENA") == "1":   # v1.14: diagnóstico (franjas en los bordes con alfa)
             try:
                 carpeta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_debug_alpha")
@@ -4016,9 +4053,11 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                 log_error(f"DUMP escena: {e}")
         # v0.39: mismas instancias, colocadas en las filas del System File
         filas, v_slice, _ = self._filas_system(p)
-        escena_sys = Escena(static_sys, restar_zonas(filas, negras), h_total, instancias, videos, v_slice=v_slice)
+        escena_sys = Escena(static_sys, restar_zonas(filas, negras), h_total, instancias, videos, v_slice=v_slice,
+                            **remap_kw)
         # v0.46: mismas instancias sobre el strip entero (un solo tramo), textura de 3D PREVIEW
-        escena_3d = Escena(out["master"], restar_zonas([(0, w_total, 0, 0)], negras), h_total, instancias, videos)
+        escena_3d = Escena(out["master"], restar_zonas([(0, w_total, 0, 0)], negras), h_total, instancias, videos,
+                           **remap_kw)
         return escena, escena_sys, escena_3d
 
     def _on_player_scene(self, gen, escena):

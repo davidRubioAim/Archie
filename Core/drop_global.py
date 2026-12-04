@@ -18,6 +18,7 @@ import os
 from tkinter import messagebox
 
 from auto_import import detectar_tipo, anims_de_carpeta, carpeta_de_elements
+from duraciones import representantes  # v1.16
 from log_utils import debug
 
 NOMBRES = {"static_logo": "LOGO", "anim_zone": "ANIM", "background": "BG", "center_board": "CB"}
@@ -97,6 +98,7 @@ class GlobalDropMixin:
                 fijos[t] = p
             else:
                 sin_tipo.append(os.path.basename(p))
+        anims = representantes(anims)   # v1.16: ANIM_A_10s + _15s + _30s soltadas = una sola ANIM A
         if not fijos and not anims:
             messagebox.showinfo(
                 "Drop files",

@@ -82,6 +82,9 @@ def documento(stadium, campaign, archivos, specs, layouts, medidas, sin_logos=Fa
                        "custom": bool(lay.get("custom", False))},
             "dimensiones_globales": datos["dimensiones_globales"], "zonas": datos["zonas"],
             "config": datos["config"], "bg_frozen": datos["bg_frozen"], "duracion_forzada": datos["duracion_forzada"],
+            # v1.16: versión de duración elegida para cada ELEMENT y su factor de tiempo (AE: stretch = 100 / factor)
+            "archivos_fuente": datos["archivos_fuente"], "velocidad": datos.get("velocidad") or {},
+            "remap": datos.get("remap"),
         })
     fps = Counter(st["fps"] for st in strips).most_common(1)[0][0] if strips else 25
     conf = {"logo_under": bool(logo_under), "logo_under_encima": bool(logo_under and logo_encima),

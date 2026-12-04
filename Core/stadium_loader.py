@@ -53,6 +53,8 @@ COLUMN_MAP = {
     "offset x": "Offset X",
     "offset y": "Offset Y",
     "fps": "FPS",
+    "duration (s)": "Duration",    # v1.16: duración del estadio (versión de ANIM 10 / 15 / 20 / 30 s + remap)
+    "duration": "Duration",
     "competition": "Competition",  # aún no existe en la hoja; se usa si se añade
     "amplify": "Amplify",          # y/n
     "mapping": "Mapping",          # nombre del PNG de mapping (texto, se guarda tal cual)
@@ -67,7 +69,7 @@ DEFAULTS = {
     "Width": 0, "Height": 0, "Goal Line Size": 0, "Center Board Width": 0,
     "Canvas Width": 0, "Canvas Height": 0, "Canvas Mask": 0,  # canvas obligatorio desde la hoja
     "Offset X": 0, "Offset Y": 0, "FPS": 60,
-    "Cabinet Height": 0, "Amplify": False, "Mapping": "", "Touchline Width": 0,
+    "Cabinet Height": 0, "Amplify": False, "Mapping": "", "Touchline Width": 0, "Duration": 0,
 }
 REQUIRED = ("Width", "Height", "Canvas Width", "Canvas Height")
 # Columnas que tienen que existir en la cabecera (Height puede salir de Cabinet Height)
@@ -77,7 +79,7 @@ CUSTOM_PROFILE = {
     "Competition": "NONE", "Width": 39456, "Height": 144, "Goal Line Size": 11232,
     "Center Board Width": 1920, "Canvas Width": 3840, "Canvas Height": 2160,
     "Canvas Mask": 96, "Offset X": 0, "Offset Y": 0, "FPS": 60,
-    "Cabinet Height": 144, "Amplify": False, "Mapping": "",
+    "Cabinet Height": 144, "Amplify": False, "Mapping": "", "Duration": 0,
 }
 
 
@@ -144,6 +146,13 @@ def _read_row(row, col_for_key):
                 profile[key] = ancho
             if sectores:
                 profile["_sectores"] = sectores
+            continue
+        if key == "Duration":   # v1.16: admite decimales (7.5)
+            try:
+                v = float(str(raw).strip().replace(",", "."))
+                profile[key] = int(v) if v == int(v) else v
+            except ValueError:
+                pass
             continue
         val = _to_int(raw)
         if val is not None:

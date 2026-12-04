@@ -1,6 +1,8 @@
 import os
 import re
 
+from duraciones import representantes  # v1.16
+
 # Extensiones válidas para los ELEMENTS de campaña (.mov 444)
 EXTENSIONES_ELEMENTS = (".mov",)
 
@@ -79,7 +81,10 @@ def _elements_de(carpeta, nombres):
         tipo = detectar_tipo(nombre)
         if tipo and os.path.isfile(ruta):
             out.append((ruta, tipo))
-    return out
+    # v1.16: versiones de duración (..._ANIM_A_10s / _15s / _30s) = un solo ELEMENT (su versión más larga);
+    # las demás las busca duraciones.versiones_de al renderizar.
+    reps = set(representantes([r for r, _ in out]))
+    return [(r, t) for r, t in out if r in reps]
 
 
 def anims_de_carpeta(file_path):

@@ -143,7 +143,7 @@ def _frame(path, t, w, h, alpha):
 class _Decoder:
     """Decodifica un vídeo una vez, en bucle hasta n_frames, escalado a cada ancho de `widths` (misma altura)."""
 
-    def __init__(self, path, widths, h, n_frames, alpha, fps):
+    def __init__(self, path, widths, h, n_frames, alpha, fps, velocidad=1.0):
         self.path, self.widths, self.h, self.n, self.alpha = path, list(widths), h, n_frames, alpha
         self.mode, pix, self.bpp = ("RGBA", "rgba", 4) if alpha else ("RGB", "rgb24", 3)
         self.total_w = sum(self.widths)
@@ -152,13 +152,17 @@ class _Decoder:
         self.premult = bool(alpha) and es_premultiplicado(path)  # v0.87
 
         dur = _info(path)[0]
-        loop = ["-stream_loop", "-1"] if dur and dur < n_frames / fps else []
+        # v1.16: remap de tiempo (versión de 10 s en un strip de 8 s -> x1.25). setpts escala el tiempo y el filtro
+        # fps quita / repite frames a la cadencia de salida (sin mezclar frames).
+        vel = float(velocidad or 1.0)
+        remap = f"setpts=PTS/{vel:.6f}," if abs(vel - 1.0) > 1e-6 else ""
+        loop = ["-stream_loop", "-1"] if dur and dur / vel < n_frames / fps else []
         k = len(self.widths)
         cin = _scale_in(path)  # v0.55: YUV->RGB con la matriz real del fuente (Rec.709 si no viene etiquetado)
         if k == 1:
-            graph = f"[0:v]fps={fps},scale={self.widths[0]}:{h}:flags=lanczos{cin},format={pix}[out]"
+            graph = f"[0:v]{remap}fps={fps},scale={self.widths[0]}:{h}:flags=lanczos{cin},format={pix}[out]"
         else:
-            parts = [f"[0:v]fps={fps},split={k}" + "".join(f"[s{i}]" for i in range(k))]
+            parts = [f"[0:v]{remap}fps={fps},split={k}" + "".join(f"[s{i}]" for i in range(k))]
             parts += [f"[s{i}]scale={w}:{h}:flags=lanczos{cin},format={pix}[r{i}]" for i, w in enumerate(self.widths)]
             parts.append("".join(f"[r{i}]" for i in range(k)) + f"hstack=inputs={k},format={pix}[out]")
             graph = ";".join(parts)
@@ -233,6 +237,7 @@ class _Escena:
         self.sin_led = rects_sin_led(datos)   # v0.95: AMPLIFY, sin pantalla encima de las Goal Lines
         archivos = datos["archivos_fuente"]
         h = self.h
+        self.velocidad = datos.get("velocidad") or {}   # v1.16: {ruta: factor} (versiones de duración)
 
         anims = [f for f in archivos.get("anim_zones", []) if f is not None]
         if not anims and archivos.get("anim_zone"):
@@ -294,14 +299,16 @@ class _Escena:
 
         self.decoders = {}
         for key, u in self._uses.items():
-            self.decoders[key] = _Decoder(u["path"], u["widths"], u.get("h") or h, self.n_frames, u["alpha"], fps)
+            self.decoders[key] = _Decoder(u["path"], u["widths"], u.get("h") or h, self.n_frames, u["alpha"], fps,
+                                          u.get("vel", 1.0))
         n_vid = sum(1 for l in self.layers if l[0] == "video")
         debug(f"[Render rápido] {self.w}x{h}, {self.n_frames} frames, {len(self.decoders)} decodificadores, "
               f"{n_vid} instancias de vídeo, {len(self.layers) - n_vid} capas estáticas por frame")
 
     # ----- construcción
     def _video_slot(self, key, path, alpha, w, h=None):
-        u = self._uses.setdefault(key, {"path": path, "alpha": alpha, "widths": [], "h": h})
+        u = self._uses.setdefault(key, {"path": path, "alpha": alpha, "widths": [], "h": h,
+                                        "vel": float(self.velocidad.get(path, 1.0) or 1.0)})
         if w not in u["widths"]:
             u["widths"].append(w)
         return u["widths"].index(w)

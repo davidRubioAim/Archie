@@ -25,6 +25,7 @@ import os
 import re
 
 from auto_import import detectar_tipo, EXTENSIONES_ELEMENTS, _tokens
+from duraciones import representantes  # v1.16
 from nas_campaigns import REQUIRED, ST_NO_NAS, ST_NOT_FOUND, ST_INCOMPLETE, ST_REVIEW, ST_READY, _isdir_timeout
 
 ST_FOUND = "found"
@@ -89,7 +90,8 @@ def _clasificar(paths):
         t = detectar_tipo(p)
         if t in por_tipo:
             por_tipo[t].append(p)
-    return por_tipo
+    # v1.16: versiones de duración del mismo ELEMENT (10 / 15 / 20 / 30 s) = uno solo (no 4 ANIMs, no LOGO ambiguo)
+    return {t: representantes(lst) for t, lst in por_tipo.items()}
 
 
 def _variante(key, por_tipo, carpeta):

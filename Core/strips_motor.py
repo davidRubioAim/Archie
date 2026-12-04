@@ -33,6 +33,8 @@ v1.14 · NO LOGOS BETWEEN ANIM ZONES (casilla del trabajo, como en System Files)
 import copy
 import math
 
+import duraciones  # v1.16: versiones de 10 / 15 / 20 / 30 s y remap de tiempo
+
 LOGO, ANIM = "static_logo", "anim_zone"
 GAP_MIN_FRAC = 0.10          # gap mínimo = 10 % del alto del strip
 MAX_LOGOS_GRUPO = 3
@@ -572,7 +574,7 @@ def datos_render(spec, items, medidas, archivos, bg_frozen=False, logo_under=Fal
         for i, el in enumerate(elementos):
             if el["tipo"] == LOGO:
                 el["logo_under_type"] = "frozen" if i in fijos else "animated"
-    return {
+    datos = {
         "proyecto": "STRIP",
         "dimensiones_globales": {"width": w, "height": h},
         "fps": spec["fps"],
@@ -589,3 +591,11 @@ def datos_render(spec, items, medidas, archivos, bg_frozen=False, logo_under=Fal
                   "codec_sheet": spec.get("codec_sheet") or spec["codec"],      # v1.15: H.264 > 16384 px -> H.265
                   "nota_codec": spec.get("nota_codec", "")},
     }
+    # v1.16: versión de duración de cada ELEMENT (10 / 15 / 20 / 30 s) más cercana a la del strip + remap de tiempo
+    duraciones.aplicar(datos, spec["duration"])
+    return datos
+
+
+def remap_strip(spec, archivos):
+    """v1.16: versión y factor de cada ELEMENT para la duración del strip (None si no hay versiones)."""
+    return duraciones.resolver(archivos or {}, spec.get("duration"))

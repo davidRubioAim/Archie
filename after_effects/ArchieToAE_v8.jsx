@@ -1681,6 +1681,29 @@
         return String(code).replace(/[^A-Za-z0-9_\-\. ]+/g, "_").replace(/\s+/g, "_");
     }
 
+    // v1.16: versiones de duración de los ELEMENTS (10 / 15 / 20 / 30 s). El JSON trae la versión elegida y su factor
+    // (velocidad = duración de la versión / duración del estadio o strip; 8 s con la de 10 s -> x1.25).
+    function speedFromMap(map, path) {
+        if (!map || !path) return 1;
+        if (map[path] > 0) return map[path];
+        function base(p) { var q = String(p).replace(/\\/g, "/"); return q.substring(q.lastIndexOf("/") + 1).toLowerCase(); }
+        var nm = base(path);
+        for (var k in map) {
+            if (map.hasOwnProperty(k) && base(k) === nm && map[k] > 0) return map[k];
+        }
+        return 1;
+    }
+
+    function retimeLayer(layer, comp, f) {
+        // velocidad f (sin mezclar frames) y loop si la versión se queda corta; dura lo que la comp
+        if (!layer || !layer.canSetTimeRemapEnabled || !(f > 0) || Math.abs(f - 1) < 1e-6) return false;
+        layer.timeRemapEnabled = true;
+        layer.property("ADBE Time Remapping").expression =
+            "var f = " + f + "; var d = thisLayer.source.duration; var t = time * f; (d > 0) ? (t % d) : t;";
+        layer.outPoint = comp.duration;
+        return true;
+    }
+
     function importArchieAsset(rawPath, inputFolder) {
         if (!rawPath) return null;
         for (var i = 1; i <= inputFolder.numItems; i++) {
@@ -1765,6 +1788,23 @@
             var comp = app.project.items.addComp("STRIP_" + nm, W, H, 1.0, dur, fps);
             comp.parentFolder = fStrips;
 
+            // v1.16: versión de duración elegida para ESTE strip (cada strip puede usar otra) y su velocidad
+            var vel = st.velocidad || {};
+            var bgSpeed = 1, logoSpeed = 1, animSpeeds = [];
+            if (st.archivos_fuente) {
+                var fs = st.archivos_fuente;
+                bgFootage = importArchieAsset(fs.background, fInput);
+                logoFootage = importArchieAsset(fs.static_logo, fInput);
+                bgSpeed = speedFromMap(vel, fs.background);
+                logoSpeed = speedFromMap(vel, fs.static_logo);
+                anims = [];
+                var sp = fs.anim_zones || (fs.anim_zone ? [fs.anim_zone] : []);
+                for (var q = 0; q < sp.length; q++) {
+                    var aq = importArchieAsset(sp[q], fInput);
+                    if (aq) { anims.push(aq); animSpeeds.push(speedFromMap(vel, sp[q])); }
+                }
+            }
+
             // fondo en mosaico al alto del strip
             if (bgFootage) {
                 var bw = Math.max(1, Math.round(bgFootage.width * H / bgFootage.height));
@@ -1774,7 +1814,7 @@
                     bl.property("Anchor Point").setValue([0, 0]);
                     bl.property("Position").setValue([bx, 0]);
                     bl.property("Scale").setValue([(bw / bgFootage.width) * 100, (H / bgFootage.height) * 100]);
-                    if (st.bg_frozen) holdFirstFrame(bl); else loopToComp(bl, comp);
+                    if (st.bg_frozen) holdFirstFrame(bl); else if (!retimeLayer(bl, comp, bgSpeed)) loopToComp(bl, comp);
                     bl.moveToEnd();
                     bl.label = 1;
                     bl.locked = true;
@@ -1788,9 +1828,13 @@
             var animLayers = [];
             for (var e = 0; e < els.length; e++) {
                 var el = els[e];
-                var src = null;
-                if (el.tipo === "anim_zone") src = anims.length ? anims[(el.anim_idx || 0) % anims.length] : null;
-                else if (el.tipo === "static_logo") src = logoFootage;
+                var src = null, elSpeed = 1;
+                if (el.tipo === "anim_zone") {
+                    var ai = anims.length ? (el.anim_idx || 0) % anims.length : 0;
+                    src = anims.length ? anims[ai] : null;
+                    elSpeed = animSpeeds.length ? (animSpeeds[ai] || 1) : 1;
+                }
+                else if (el.tipo === "static_logo") { src = logoFootage; elSpeed = logoSpeed; }
                 if (!src) continue;
                 var ly = comp.layers.add(src);
                 ly.property("Anchor Point").setValue([0, 0]);
@@ -1799,7 +1843,7 @@
                 ly.property("Position").setValue([el.x_absoluta || 0, ey]);
                 ly.property("Scale").setValue([(el.width / src.width) * 100, (eh / src.height) * 100]);
                 if (el.frozen || el.logo_under_type === "frozen") holdFirstFrame(ly);
-                else loopToComp(ly, comp);
+                else if (!retimeLayer(ly, comp, elSpeed)) loopToComp(ly, comp);
                 if (el.tipo === "anim_zone") { ly.label = 9; animLayers.push(ly); }
                 else ly.label = 2;
             }
@@ -1891,6 +1935,9 @@
 
         var hTotal = data.dimensiones_globales.height || 144;
         var masterDuration = (animFootage && animFootage.duration > 0) ? animFootage.duration : 10.0;
+        // v1.16: con versiones de duración el System File dura lo que pide el estadio (Duration (s))
+        var vel = data.velocidad || {};
+        if (data.remap && data.duracion_forzada > 0) masterDuration = data.duracion_forzada;
         // Archie v0.57: fps del JSON (columna FPS de la hoja); JSON antiguos -> el del vídeo de animación
         var masterFps = (data.fps > 0 && data.fps <= 120) ? data.fps : ((animFootage && animFootage.frameRate > 0) ? animFootage.frameRate : 25.0);
 
@@ -1912,6 +1959,7 @@
                 var scaleXBg = (scaledBgW / bgFootage.width) * 100;
                 var scaleYBg = (hTotal / bgFootage.height) * 100;
                 bgItem.property("Scale").setValue([scaleXBg, scaleYBg]);
+                retimeLayer(bgItem, sysBgComp, speedFromMap(vel, fuentes.background));   // v1.16
             }
         }
 
@@ -1926,12 +1974,12 @@
             "Salidas": (data.system_file && data.system_file.salidas) ? data.system_file.salidas : null       // v1.15
         };
         // v1.15: todas las ANIM (A, B...) para colocar cada ANIM ZONE con la suya (anim_idx)
-        var animFootages = [];
+        var animFootages = [], animSpeeds = [];
         var animPaths = fuentes.anim_zones || [];
         for (var ap = 0; ap < animPaths.length; ap++) {
             if (!animPaths[ap]) continue;
             var af = (animPaths[ap] === fuentes.anim_zone && animFootage) ? animFootage : resolveAndImportAsset(animPaths[ap], fInput);
-            if (af) animFootages.push(af);
+            if (af) { animFootages.push(af); animSpeeds.push(speedFromMap(vel, animPaths[ap])); }
         }
 
         // v20: edge case (Hoffenheim...): tramos explícitos del System File y zonas negras de brands
@@ -1939,7 +1987,10 @@
             tramos: (data.system_file && data.system_file.tramos) ? data.system_file.tramos : null,
             negras: data.zonas_negras || null,
             logosEncima: !!(data.config && data.config.logo_under_encima),   // v23: "Logo under over Anim Zones"
-            animFootages: animFootages   // v1.15
+            animFootages: animFootages,   // v1.15
+            animSpeeds: animSpeeds,       // v1.16: velocidad de cada ANIM (versiones de duración)
+            animSpeed: speedFromMap(vel, fuentes.anim_zone),
+            logoSpeed: speedFromMap(vel, fuentes.static_logo)
         };
         generateAEComps(stadiumName, masterFolderName, data.zonas, fakeSpec, logoFootage, animFootage, bgFootage, cbFootage, sysBgComp, sysBgCompW, hTotal, masterDuration, masterFps, fOutput, fDropZones, edge);
         app.endUndoGroup();
@@ -2032,8 +2083,15 @@
                 if (!footageToUse) continue;
 
                 // v1.15: ANIM A / B... (anim_idx) como en el render de Archie, si el JSON trae varias ANIM
+                var elemSpeed = 1;   // v1.16
                 if (elem.tipo === "anim_zone" && edge && edge.animFootages && edge.animFootages.length) {
-                    footageToUse = edge.animFootages[(elem.anim_idx || 0) % edge.animFootages.length] || footageToUse;
+                    var aIdx = (elem.anim_idx || 0) % edge.animFootages.length;
+                    footageToUse = edge.animFootages[aIdx] || footageToUse;
+                    elemSpeed = (edge.animSpeeds && edge.animSpeeds[aIdx]) || 1;
+                } else if (elem.tipo === "anim_zone" && edge && edge.animSpeed) {
+                    elemSpeed = edge.animSpeed;
+                } else if (elem.tipo === "static_logo" && edge && edge.logoSpeed) {
+                    elemSpeed = edge.logoSpeed;
                 }
 
                 var layer = zComp.layers.add(footageToUse);
@@ -2059,7 +2117,9 @@
                     layer.label = 2; // Amarillo
                 }
 
-                if (elem.tipo === "static_logo" && (elem.logo_under_type === "frozen" || elem.freeze_on_frame_1 === true)) {
+                var congelado = elem.tipo === "static_logo" && (elem.logo_under_type === "frozen" || elem.freeze_on_frame_1 === true);
+                if (!congelado && elem.tipo !== "center_board") retimeLayer(layer, zComp, elemSpeed);   // v1.16
+                if (congelado) {
                     if (layer.canSetTimeRemapEnabled) {
                         layer.timeRemapEnabled = true;
                         var trProp = layer.property("ADBE Time Remapping");

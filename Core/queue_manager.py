@@ -151,7 +151,11 @@ class QueueManager:
         lbl_dir = ctk.CTkLabel(info_frame, text=f".../{os.path.basename(job['out_dir'])}", text_color=self.app.c_text_muted, width=120, anchor="w")
         lbl_dir.pack(side="left", padx=5)
         # v1.15: strips H.264 demasiado anchos -> se codifican en H.265 (visible en la fila de la cola)
-        nota = ((job.get("data") or {}).get("strip") or {}).get("nota_codec") if isinstance(job.get("data"), dict) else ""
+        data = job.get("data") if isinstance(job.get("data"), dict) else {}
+        nota = (data.get("strip") or {}).get("nota_codec") or ""
+        remap = data.get("remap") or {}   # v1.16: versión de duración usada y factor (amarillo si REVIEW)
+        if remap.get("review") and remap.get("resumen"):
+            nota = " · ".join(x for x in (nota, "REVIEW " + remap["resumen"]) if x)
         if nota:
             ctk.CTkLabel(info_frame, text=nota, text_color="#B8860B", font=ctk.CTkFont(size=11, weight="bold"),
                          anchor="w").pack(side="left", padx=5)

@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 from moviepy import VideoFileClip
 
 from motor_distribucion import calcular_layout_data, generar_imagen_arquitectura
+import duraciones  # v1.16
 from log_utils import debug, log_error
 from stadium_loader import AMPLIFY_ACTIVO  # v0.91
 from amplify import salidas_ae, geo_de_perfil, caja, bandas_fondo, mosaico, pintar_sin_led  # v0.95 / v0.96
@@ -218,6 +219,7 @@ class BatchManager:
                 except (TypeError, ValueError):
                     fps = 0
                 data["fps"] = (int(fps) if fps == int(fps) else fps) if 1 <= fps <= 120 else 25
+                duraciones.aplicar(data, stadium_info.get("Duration"))   # v1.16: versión 10/15/20/30 s + remap
             
             sys_w = stadium_info["Canvas Width"]
             sys_h = stadium_info["Canvas Height"]

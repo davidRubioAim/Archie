@@ -24,6 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from auto_import import detectar_tipo, EXTENSIONES_ELEMENTS
+from duraciones import representantes  # v1.16
 from campaign_loader import normalizar_codigo, codigo_valido
 
 NAS_ROOTS = (r"\\192.168.110.242\Motion Team", r"\\192.168.20.242\Motion Team")
@@ -346,6 +347,8 @@ class NasIndex:
 
         if not any(por_tipo.values()):
             return info   # carpeta Elements vacía = Elements no encontrados
+        # v1.16: versiones de duración (10 / 15 / 20 / 30 s) del mismo ELEMENT cuentan como uno
+        por_tipo = {t: representantes(lst) for t, lst in por_tipo.items()}
 
         anims = por_tipo["anim_zone"]
         files = {"anim_zones": anims or [None], "anim_zone": anims[0] if anims else None,

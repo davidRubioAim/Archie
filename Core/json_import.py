@@ -24,6 +24,7 @@ from motor_distribucion import calcular_layout_data
 from nas_campaigns import safe_name
 import campaign_batch as cb
 from strips_json import es_doc_strips  # v1.15
+from duraciones import representante  # v1.16
 
 MARGIN_MAX = 600          # búsqueda del margin en JSON antiguos (rango del slider)
 MARGIN_TIMEOUT_S = 4.0
@@ -79,10 +80,12 @@ def files_json(doc, root_actual=None):
     archie = doc.get("archie") if isinstance(doc.get("archie"), dict) else {}
     src = archie.get("files") or doc.get("archivos_fuente") or {}
     files = {}
+    # v1.16: con versiones de duración el JSON lleva la versión elegida (p. ej. ANIM_A_10s); en la interfaz se carga
+    # el ELEMENT (su versión más larga) y la versión se vuelve a elegir con la Duration (s) del estadio.
     for k in ("background", "center_board", "static_logo"):
-        files[k] = cb.remapear_raiz(src.get(k), root_actual) if src.get(k) else None
+        files[k] = representante(cb.remapear_raiz(src.get(k), root_actual)) if src.get(k) else None
     anims = [a for a in (src.get("anim_zones") or []) if a] or ([src["anim_zone"]] if src.get("anim_zone") else [])
-    files["anim_zones"] = [cb.remapear_raiz(a, root_actual) for a in anims]
+    files["anim_zones"] = [representante(cb.remapear_raiz(a, root_actual)) for a in anims]
     return files
 
 

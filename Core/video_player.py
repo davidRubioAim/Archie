@@ -165,7 +165,7 @@ class ProxyReader:
 class Escena:
     """Lo que hay que pintar: capa estática + instancias de cada ELEMENT."""
 
-    def __init__(self, static_res, segmentos, h_total, instancias, videos, v_slice=None):
+    def __init__(self, static_res, segmentos, h_total, instancias, videos, v_slice=None, velocidad=None, duracion=None):
         self.static_res = static_res            # PIL RGBA con lo que no se mueve
         self.res_size = static_res.size
         self.segmentos = segmentos              # [(x_ini, x_fin, x_res, y_res[, (v0, v1)])] (motor_distribucion)
@@ -178,6 +178,14 @@ class Escena:
         self.instancias = instancias
         self.videos = videos                    # {ruta: info} de los vídeos únicos animados
         self.duration = max([v["duration"] for v in videos.values()] + [1.0 / PLAYER_FPS])
+        # v1.16: versiones de duración -> cada vídeo a su velocidad y la escena dura lo que pide el estadio / strip
+        self.velocidad = {k: float(v) for k, v in (velocidad or {}).items() if v}
+        if duracion:
+            self.duration = max(1.0 / PLAYER_FPS, float(duracion))
+
+    def t_fuente(self, src, t):
+        """Tiempo del vídeo `src` en el instante t de la escena (remap de tiempo)."""
+        return t * self.velocidad.get(src, 1.0)
 
 
 class Vista:
@@ -553,6 +561,7 @@ class PreviewPlayer:
         t = self.t
         h = self.escena.h_total
         paths = list(self.escena.videos)
+        escena = self.escena
         futures = {}
         self._hq_futures = futures
 
@@ -562,7 +571,7 @@ class PreviewPlayer:
             try:
                 for path in paths:
                     if self._hq_futures is not futures: return   # ya se ha pedido otro punto
-                    futures[path] = FRAME_CACHE.request(path, t, h)
+                    futures[path] = FRAME_CACHE.request(path, escena.t_fuente(path, t), h)   # v1.16
             except Exception as e:
                 debug(f"Reproductor: HQ no disponible ({e})")
                 futures.clear()
@@ -596,9 +605,10 @@ class PreviewPlayer:
             return src, True                                  # imagen estática
         if self._hq is not None and abs(self._hq[0] - t) < 1e-6 and src in self._hq[1]:
             return self._hq[1][src], True
-        r = self._reader(src, t)
+        ts = self.escena.t_fuente(src, t) if self.escena is not None else t   # v1.16: remap de tiempo
+        r = self._reader(src, ts)
         if r is not None:
-            img = r.image(t)
+            img = r.image(ts)
             if img is not None:
                 return img, False
         return None, False

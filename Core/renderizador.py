@@ -149,12 +149,14 @@ def _despremultiplicar_clip(clip, ruta):
     return clip.transform(recto)
 
 
-def obtener_clip_fuente(ruta, h_total, duracion=None):
+def obtener_clip_fuente(ruta, h_total, duracion=None, velocidad=None):
     if not ruta: return None
     debug(f"Cargando clip para render: {ruta}")
     try:
         if es_video(ruta):
             clip = _despremultiplicar_clip(VideoFileClip(ruta, has_mask=True), ruta).resized(height=h_total)
+            if velocidad and abs(float(velocidad) - 1.0) > 1e-6:   # v1.16: remap (versiones de duración)
+                clip = clip.with_speed_scaled(factor=float(velocidad))
             if duracion:
                 if clip.duration < duracion:
                     repeticiones = int(math.ceil(duracion / clip.duration))
@@ -195,8 +197,11 @@ def construir_mega_strip(datos):
             except Exception as e:
                 log_error(f"Error obteniendo duración de {path}: {e}")
             
+    if datos.get("duracion_forzada"):   # v1.16 / v1.12: dura lo que pide el estadio / strip
+        duracion_video = float(datos["duracion_forzada"])
+    velocidad = datos.get("velocidad") or {}
     for path in valid_anims:
-        anim_clips_base.append(obtener_clip_fuente(path, h_total, duracion_video))
+        anim_clips_base.append(obtener_clip_fuente(path, h_total, duracion_video, velocidad.get(path)))
 
     # 1. Obtención del fondo mediante motor inteligente (animado o estático según detección)
     bandas = bandas_fondo(datos, w_total, h_total)
@@ -210,7 +215,7 @@ def construir_mega_strip(datos):
         fondo_base = obtener_clip_fondo_inteligente(bg_path, w_total, h_total, duracion_video)
         lista_composicion = [fondo_base]
 
-    clip_logo_base = obtener_clip_fuente(logo_path, h_total, duracion_video)
+    clip_logo_base = obtener_clip_fuente(logo_path, h_total, duracion_video, velocidad.get(logo_path))
     # v0.61: en Logo Under los logos se pintan antes que las ANIM ZONES (quedan debajo)
     logos_debajo = logos_bajo_anims(datos)
     capas_anim = []

@@ -1310,8 +1310,10 @@ class StripsMode:
             geo = self.geo(job, s_ed)
             gap = f"gap {geo['gap']:.0f} px · margins {geo['gap'] / 2:.0f} px" if geo else ""
             self.lbl_layout.configure(text=f"Layout · {_recortar(s_ed.get('code') or s_ed['label'], 12)}:")
+            r = self._remap(s_ed)   # v1.16
+            remap = f"     {'⚠ REVIEW · ' if r['review'] else ''}{r['resumen']}" if r and r.get("resumen") else ""
             self.lbl_editor.configure(text=f"Selected: {s_ed['display']} · {W}×{H} · {s_ed['duration']} s · "
-                                           f"{s_ed['fps']} fps · {s_ed['codec_desc']}     {gap}")
+                                           f"{s_ed['fps']} fps · {s_ed['codec_desc']}     {gap}{remap}")
         else:
             self.lbl_editor.configure(text="No strips selected for this stadium.")
             self.menu_layout.configure(values=[""])
@@ -1365,7 +1367,7 @@ class StripsMode:
                 ts = (t % dur) if dur else t      # cada strip en bucle sobre su propia duración
                 img = self._imagen_strip(W, H, geo, archivos, esc, marcas=res["sel"] == s["id"],
                                          logo_under=self._logo_under(archivos),
-                                         bg_frozen=lay.get("bg_frozen"), t=ts, encima=encima)
+                                         bg_frozen=lay.get("bg_frozen"), t=ts, encima=encima, spec=s)
                 res["filas"].append((s, img, esc, geo, lay))
             self.app.after(0, lambda: self._mostrar(gen, res))
         except Exception as e:
@@ -1482,6 +1484,14 @@ class StripsMode:
             return FRAME_CACHE.frame(path, self._t_preview(t), height=PREVIEW_FRAME_H)
         return FRAME_CACHE.image(path)
 
+    def _remap(self, s, archivos=None):
+        """v1.16: versión de duración de cada ELEMENT y factor para el strip s (None si no hay versiones)."""
+        try:
+            return sm.remap_strip(s, archivos if archivos is not None else (self.job.archivos if self.job else {}))
+        except Exception as e:
+            debug(f"Strips duraciones: {e}")
+            return None
+
     @staticmethod
     def _t_preview(t):
         return round(max(0.0, t) * PREVIEW_FPS) / float(PREVIEW_FPS)
@@ -1497,8 +1507,18 @@ class StripsMode:
             return False
 
     def _imagen_strip(self, W, H, geo, archivos, esc, marcas=False, bg_frozen=False, t=0.0, logo_under=False,
-                      recorte=None, encima=False):
-        """Imagen del strip a escala esc. recorte=(x0, x1) en px del strip: solo ese tramo (lupa)."""
+                      recorte=None, encima=False, spec=None):
+        """Imagen del strip a escala esc. recorte=(x0, x1) en px del strip: solo ese tramo (lupa).
+        spec: el strip (v1.16: versión de duración de cada ELEMENT y remap de tiempo, como en el render)."""
+        vel = {}
+        if spec is not None:
+            try:
+                r = sm.remap_strip(spec, archivos)
+            except Exception as e:
+                r = None
+                debug(f"Strips preview duraciones: {e}")
+            if r:
+                archivos, vel = r["archivos"], r["velocidad"]
         rx0, rx1 = recorte if recorte else (0, W)
         off = int(round(rx0 * esc))
         w = max(2, int(round((rx1 - rx0) * esc)))
@@ -1510,7 +1530,7 @@ class StripsMode:
         bg = archivos.get("background")
         if bg:
             try:
-                tile = self._frame(bg, h, 0.0 if bg_frozen else t, alto).convert("RGB")
+                tile = self._frame(bg, h, 0.0 if bg_frozen else t * vel.get(bg, 1.0), alto).convert("RGB")
                 tw = max(1, int(round(tile.width * h / float(tile.height))))
                 tile = tile.resize((tw, h), Image.Resampling.BILINEAR)
                 for x in range(-(off % tw), w, tw):
@@ -1534,7 +1554,8 @@ class StripsMode:
             pegado = False
             if path:
                 try:
-                    fr = self._frame(path, eh, 0.0 if (e.get("frozen") or i_el in fijos) else t, alto).resize((ew_, eh),
+                    fr = self._frame(path, eh, 0.0 if (e.get("frozen") or i_el in fijos) else t * vel.get(path, 1.0),
+                                     alto).resize((ew_, eh),
                                                                                        Image.Resampling.BILINEAR)
                     img.paste(fr, (x, y), fr if fr.mode == "RGBA" else None)
                     pegado = True
@@ -1579,6 +1600,9 @@ class StripsMode:
                     extra.append("⚠ fitted to width · REVIEW")
                 if resto and resto[0].get("bg_frozen"):
                     extra.append("❄ BG")
+                r = self._remap(s)   # v1.16: versión de duración y factor ("ANIM A 10 s ×1.25 → 8 s")
+                if r and r.get("resumen"):
+                    extra.append(("⚠ REVIEW · " if r["review"] else "⏱ ") + r["resumen"])
             bx = (c.bbox(t1) or (x0, 0, x0 + 40, 0))[2] + 8
             t2 = c.create_text(bx, y_rot + 1, anchor="nw", fill="#FF7070" if rojo else "#BDBDBD",
                                font=("Figtree", 9),
@@ -1672,7 +1696,7 @@ class StripsMode:
         args = (W, H, geo, copy.deepcopy(job.archivos), esc_z)
         kw = {"bg_frozen": lay.get("bg_frozen"), "t": self.t, "recorte": (a, b),
               "logo_under": self._logo_under(job.archivos) or sm.es_under(lay.get("items") or []),
-              "encima": self._encima(job)}
+              "encima": self._encima(job), "spec": s}
         self._lupa_ocupada = True
 
         def trabajo():

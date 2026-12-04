@@ -18,6 +18,7 @@ import os
 import time
 
 from motor_distribucion import calcular_layout_data
+import duraciones  # v1.16
 from auto_solver import CONFIG_KEYS
 from amplify import geo_de_perfil, salidas_ae  # v0.95 / v1.15
 from edge_cases import es_mega_strip, sectores_para  # v1.15: MEGA STRIP
@@ -106,6 +107,8 @@ def construir_datos(perfil, files, config):
     except (TypeError, ValueError):
         fps = 0
     datos["fps"] = (int(fps) if fps == int(fps) else fps) if 1 <= fps <= 120 else 25
+    # v1.16: versión de duración de cada ELEMENT (10 / 15 / 20 / 30 s) para la Duration (s) del estadio + remap
+    duraciones.aplicar(datos, perfil.get("Duration"))
     sys_w, sys_h = int(perfil["Canvas Width"]), int(perfil["Canvas Height"])
     sys_mask = int(perfil.get("Canvas Mask") or 0)
     off_x, off_y = int(perfil.get("Offset X") or 0), int(perfil.get("Offset Y") or 0)
