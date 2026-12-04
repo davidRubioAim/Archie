@@ -25,7 +25,8 @@ import re
 import unicodedata
 import urllib.request
 
-from edge_cases import cargar_overrides, aplicar_overrides
+from edge_cases import (cargar_overrides, aplicar_overrides, es_mega_strip, parse_canvas_width,
+                        sectores_desde_anchos)
 
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}"
 # v0.91: AMPLIFY (2nd row) desactivado de momento en toda la app (arquitectura, previews y system files).
@@ -132,6 +133,18 @@ def _read_row(row, col_for_key):
             elif text and text != "-":
                 profile[key] = text.upper() if key == "Competition" else text
             continue
+        if key == "Canvas Width":
+            # v1.15: "24960 + salto de línea + (11880/11880)" -> Canvas Width 24960 + anchos de los sectores (MEGA STRIP por sectores)
+            try:
+                ancho, sectores = parse_canvas_width(raw)
+            except ValueError as e:
+                profile["_error_canvas"] = f"Canvas Width '{_clean_name(raw)}': {e}"
+                continue
+            if ancho is not None:
+                profile[key] = ancho
+            if sectores:
+                profile["_sectores"] = sectores
+            continue
         val = _to_int(raw)
         if val is not None:
             profile[key] = val
@@ -194,11 +207,33 @@ def parse_sheet_rows(rows):
             profile["Competition"] = _infer_competition(name)
         _fill_height(profile, has_height_col)
 
+        error_canvas = profile.pop("_error_canvas", None)
+        anchos_sector = profile.pop("_sectores", None)
+        if error_canvas:
+            warnings.append(f"{name}: {error_canvas} (fila {line_no})")
+            continue
         bad = [k for k in REQUIRED if not profile[k]]
         if bad:
             warnings.append(f"{name}: falta {', '.join(bad)} (fila {line_no})")
             continue
-        if profile["Canvas Height"] > 4320 or profile["Canvas Width"] > 8192:
+        # v1.15: MEGA STRIP (CSKA Sofia, Pafos...): el System File es el perímetro entero en una línea, sin apilar.
+        # Solo para ellos no hay límite 8192x4320; el resto de estadios sigue con el filtro de siempre.
+        if anchos_sector:
+            # v1.15: MEGA STRIP por sectores: un System File por sector (SECTOR LEFT / SECTOR RIGHT), sin el hueco
+            # del medio (CB). Los sectores cubren el perímetro: Canvas Width tiene que ser el Width.
+            try:
+                if profile["Canvas Width"] != profile["Width"]:
+                    raise ValueError(f"Canvas Width {profile['Canvas Width']} distinto del perímetro {profile['Width']}")
+                if not 0 < profile["Canvas Height"] <= profile["Height"]:
+                    raise ValueError(f"Canvas Height {profile['Canvas Height']} no es de una fila ({profile['Height']})")
+                profile["Sectors"] = sectores_desde_anchos(profile["Width"], anchos_sector)
+            except ValueError as e:
+                warnings.append(f"{name}: sectores no validos ({e}) (fila {line_no})")
+                continue
+            profile["Mega Strip"] = True
+        elif es_mega_strip(profile["Width"], profile["Height"], profile["Canvas Width"], profile["Canvas Height"]):
+            profile["Mega Strip"] = True
+        elif profile["Canvas Height"] > 4320 or profile["Canvas Width"] > 8192:
             warnings.append(f"{name}: canvas no valido "
                             f"{profile['Canvas Width']}x{profile['Canvas Height']} (fila {line_no})")
             continue
@@ -215,7 +250,7 @@ def parse_sheet_rows(rows):
             continue
         # v0.95: Canvas Mask / Offset X / Offset Y a 0 también cuentan (son los del System File de la 2nd row)
         stadiums[base]["Row 2"] = {k: v for k, v in row2.items()
-                                   if k not in ("Competition", "Amplify")
+                                   if k not in ("Competition", "Amplify") and not k.startswith("_")
                                    and (v not in (0, "") or k in ("Canvas Mask", "Offset X", "Offset Y"))}
 
     # v0.95: Amplify -> alto del strip = 1st row + 2nd row (Cabinet Height de cada una)
@@ -282,6 +317,15 @@ def _log_summary(log, stadiums, warnings, previous):
             log("             Nuevos: " + ", ".join(nuevos))
         if quitados:
             log("             Ya no estan en la hoja: " + ", ".join(quitados))
+    megas = [n for n, p in stadiums.items() if isinstance(p, dict) and p.get("Mega Strip")]
+    if megas:   # v1.15
+        def _desc(n):
+            p = stadiums[n]
+            sec = p.get("Sectors")
+            if sec:   # v1.15: un System File por sector
+                return f"{n} ({len(sec)} sectores: " + " / ".join(f"{s['w']}x{p['Canvas Height']}" for s in sec) + ")"
+            return f"{n} ({p['Canvas Width']}x{p['Canvas Height']})"
+        log("             MEGA STRIP (System File sin apilar): " + ", ".join(_desc(n) for n in megas))
     if warnings:
         log(f"  [ESTADIOS] {len(warnings)} omitidos por datos incompletos:")
         for w in warnings:

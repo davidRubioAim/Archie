@@ -20,12 +20,12 @@ import gemini_client  # v1.08: cliente Gemini en v1beta (system_instruction no e
 import reglas_arquitectura as reglas_arq  # v1.08: avisos de arquitectura con confirmación en el chat
 
 from motor_distribucion import calcular_layout_data, generar_imagen_arquitectura, segmentos_arquitectura
-from edge_cases import edge_de, filas_system, restar_zonas, pintar_zonas_negras, logos_bajo_anims
+from edge_cases import edge_de, filas_system, restar_zonas, pintar_zonas_negras, logos_bajo_anims, es_mega_strip, sectores_para
 from queue_manager import QueueManager
 from batch_manager import BatchManager
 from stadium_loader import load_stadium_library as cargar_estadios, AMPLIFY_ACTIVO  # v0.91
 ELEGIR_ESTADIO = "▸ SELECT STADIUM"   # v1.11: texto del selector hasta que se elige estadio
-from amplify import (caja, pintar_sin_led, bandas_fondo, mosaico, franjas_arquitectura, rects_sin_led, filas_sistema, geo_de_perfil, geo_de_datos,  # v0.95
+from amplify import (salidas_ae, caja, pintar_sin_led, bandas_fondo, mosaico, franjas_arquitectura, rects_sin_led, filas_sistema, geo_de_perfil, geo_de_datos,  # v0.95
                      etiqueta as etiqueta_2rows, modo_de, SINGLE)
 from log_utils import debug, log_error
 import tiempos as registro_tiempos   # v1.11: logs/archie_tiempos.log
@@ -35,9 +35,10 @@ from auto_import import buscar_elements_hermanos, anims_de_carpeta
 from auto_solver import resolver as resolver_arquitectura, completar_goal, CONFIG_KEYS
 import hotspot_solver  # v0.61: auto-solver por hotspots + referencias JSON aprobadas
 from campaign_panel import CampaignPanel  # v0.58: pestaña CAMPAIGNS (batch de campañas por estadio)
+from strips_panel import StripsMode, MODO_SYSTEM, MODO_STRIPS  # v1.12: modo STRIPS
 import campaign_batch as cb_ajustes  # v1.02: altura guardada del divisor de MEDIA ASSETS
 import ai_panel  # v1.02: pestaña AI ASSISTANT con el estilo del Design System AIM
-from video_player import PreviewPlayer, PhotoTarget, Escena, Vista, PLAYER_FPS
+from video_player import PreviewPlayer, PhotoTarget, Escena, Vista, PLAYER_FPS, sobre
 from vista_3d import Visor3D, geometria_estadio, escala_textura
 from manual_mode import ManualModeMixin  # v0.71: MODO MANUAL en la Architecture Preview
 from json_import import JsonImportMixin  # v0.93: IMPORT JSON (arquitectura aprobada)
@@ -135,7 +136,10 @@ def aplicar_letterbox_pil(img, target_w, target_h, resample_method):
     canvas = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 255))
     paste_x = (target_w - new_w) // 2
     paste_y = (target_h - new_h) // 2
-    canvas.paste(resized, (paste_x, paste_y), resized if resized.mode == "RGBA" else None)
+    if resized.mode == "RGBA":
+        sobre(canvas, resized, (paste_x, paste_y))   # v1.14: alfa del resultado opaco (ver video_player.sobre)
+    else:
+        canvas.paste(resized, (paste_x, paste_y))
     return canvas
 
 def obtener_version_local():
@@ -414,8 +418,18 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         )
         self.btn_refresh_stadiums.pack(side="right", padx=(0, 6))
         
+        # v1.12: selector de modo (System Files / Strips) a la izquierda del de estadio
+        self.modo_strips = False
+        sel_row = ctk.CTkFrame(self.stadium_frame, fg_color="transparent")
+        sel_row.pack(anchor="e", fill="x")
+        self.mode_var = ctk.StringVar(value=MODO_SYSTEM)
+        self.mode_selector = ctk.CTkOptionMenu(
+            sel_row, values=[MODO_SYSTEM, MODO_STRIPS], variable=self.mode_var, command=self.on_mode_change,
+            fg_color="#2b2b2b", text_color=self.c_white, button_color="#1a1a1a", button_hover_color=self.c_magenta,
+            font=self.font_t3, width=132, dynamic_resizing=False)
+        self.mode_selector.pack(side="left", padx=(0, 6))
         self.stadium_selector_global = ctk.CTkOptionMenu(
-            self.stadium_frame, 
+            sel_row, 
             values=list(self.stadium_data.keys()), 
             command=self.on_stadium_change, 
             fg_color="#2b2b2b",                   
@@ -423,10 +437,10 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             button_color="#1a1a1a",               
             button_hover_color=self.c_magenta,    
             font=self.font_t3,
-            width=260,   # v1.10: 400 -> 260, la cabecera cabe en 1/3 de la ventana
+            width=180,   # v1.12: 260 -> 180, comparte fila con el selector de modo
             dynamic_resizing=False
         )
-        self.stadium_selector_global.pack(anchor="e", fill="x")
+        self.stadium_selector_global.pack(side="left", fill="x", expand=True)
         # v1.11: el primer paso es siempre elegir el estadio (MEDIA ASSETS y CAMPAIGNS bloqueados hasta entonces)
         self.estadio_elegido = False
         self.stadium_selector_global.set(ELEGIR_ESTADIO)
@@ -459,7 +473,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         self.drop_zones_frame.grid_rowconfigure(1, weight=0)
 
         self.create_main_drop_zone(self.drop_zones_frame, "Background", "background", 0, 0)
-        self.create_main_drop_zone(self.drop_zones_frame, "Center Board", "center_board", 0, 1)
+        self.cb_drop_col = self.create_main_drop_zone(self.drop_zones_frame, "Center Board", "center_board", 0, 1)
         self.create_main_drop_zone(self.drop_zones_frame, "Logo Layer", "static_logo", 1, 0)
 
         col_anim = ctk.CTkFrame(self.drop_zones_frame, fg_color="transparent")
@@ -617,6 +631,10 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         sys_header = ctk.CTkFrame(self.sys_preview_frame, fg_color="transparent")
         sys_header.grid(row=0, column=0, sticky="ew", padx=10, pady=5)
         ctk.CTkLabel(sys_header, text="SYSTEM FILE PREVIEW", font=ctk.CTkFont(size=14, weight="bold"), text_color=self.c_magenta).pack(side="left")
+        # v1.15: MEGA STRIP (CSKA Sofia, Pafos...): el System File es el strip tal cual, sin apilar filas
+        self.lbl_mega_strip = ctk.CTkLabel(sys_header, text="MEGA STRIP · no stack", font=ctk.CTkFont(size=11, weight="bold"),
+                                           text_color="#F1C40F")
+        self._mega_strip_visible = False
         ctk.CTkButton(sys_header, text="+ Zoom", width=50, height=20, fg_color="#2b2b2b", hover_color="#3a3a3a", border_width=1, border_color="gray", command=self.zoom_in_sys).pack(side="right", padx=5)
         ctk.CTkButton(sys_header, text="- Zoom", width=50, height=20, fg_color="#2b2b2b", hover_color="#3a3a3a", border_width=1, border_color="gray", command=self.zoom_out_sys).pack(side="right", padx=5)
         ctk.CTkButton(sys_header, text="Fit", width=40, height=20, fg_color="#2b2b2b", hover_color="#3a3a3a", border_width=1, border_color="gray", command=self.fit_sys).pack(side="right", padx=10)
@@ -759,7 +777,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         ctk.CTkEntry(path_sub_frame, textvariable=self.output_path_var, state="readonly", height=30).pack(side="left", fill="x", expand=True, padx=(0, 10))
         ctk.CTkButton(path_sub_frame, text="Browse", width=80, height=30, fg_color=self.c_magenta, hover_color="#D1007A", command=self.select_output_path).pack(side="right")
 
-        ctk.CTkLabel(self.output_frame, text="Base Filename:", font=ctk.CTkFont(size=12, weight="bold")).grid(row=0, column=1, sticky="w", padx=(10, 5))
+        self.lbl_base_filename = ctk.CTkLabel(self.output_frame, text="Base Filename:", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lbl_base_filename.grid(row=0, column=1, sticky="w", padx=(10, 5))
         self.output_filename_var = ctk.StringVar(value="NEW_AE_EXPORT")
         ctk.CTkEntry(self.output_frame, textvariable=self.output_filename_var, width=220, height=30).grid(row=1, column=1, sticky="ew", padx=(10, 5), pady=(0, 2))
 
@@ -900,6 +919,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         ctk.CTkButton(self.preview_loading_box, text="Cancel", width=80, height=22, fg_color="#C0392B", hover_color="#E74C3C",
                       font=ctk.CTkFont(size=11, weight="bold"), command=self.cancel_preview_render).pack(pady=(0, 10))
 
+        self.strips = StripsMode(self, CONFIG_DIR)   # v1.12: modo STRIPS (oculto hasta elegirlo en el selector)
+
         self.after(0, self._revelar_ventana)   # v1.10: primera vuelta del mainloop
         try:   # v1.11: si la ventana se queda sin responder, deja en logs/archie_bloqueos.log dónde estaba
             import vigilante
@@ -1004,6 +1025,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                 "amplify": self.amplify_var.get(),
                 "invert_order": getattr(self, "invert_order_var", ctk.BooleanVar(value=False)).get(),
                 "f2_custom": self.f2_custom_var.get() if hasattr(self, "f2_custom_var") else False,
+                "no_logos_entre_anims": self.no_logos_entre_anims_var.get() if hasattr(self, "no_logos_entre_anims_var") else False,  # v1.13
+                "logo_under_encima": self.logo_under_encima_var.get() if hasattr(self, "logo_under_encima_var") else False,  # v1.14
             },
             "manual": self._mv_estado(),   # v0.71: arquitectura del MODO MANUAL (None = automático)
             "overrides": dict(getattr(self, "arch_overrides", {}) or {}),   # v1.08
@@ -1059,6 +1082,10 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         if hasattr(self, "invert_order_var"): self.invert_order_var.set(vr["invert_order"])
         self.f2_custom_var.set(bool(vr.get("f2_custom", False)))   # v0.95
         self._f2_estado()
+        if hasattr(self, "no_logos_entre_anims_var"):   # v1.13 (estados antiguos: sin la clave = STANDARD)
+            self.no_logos_entre_anims_var.set(bool(vr.get("no_logos_entre_anims", False)))
+        if hasattr(self, "logo_under_encima_var"):   # v1.14
+            self.logo_under_encima_var.set(bool(vr.get("logo_under_encima", False)))
 
         # 4. Disparar lógica de UI anidada
         self.toggle_logo_under_mode()
@@ -1201,6 +1228,17 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         self.logo_under_var = ctk.BooleanVar(value=False)
         self.chk_logo_under = ctk.CTkCheckBox(self.col_left, text="Logo Under Mode (Static logos beneath video)", font=ctk.CTkFont(size=11), variable=self.logo_under_var, command=self.toggle_logo_under_mode, fg_color=self.c_magenta)
         self.chk_logo_under.pack(padx=20, pady=(0, 5), fill="x")
+
+        # v1.14: Logo under over Anim Zones: en LOGO UNDER los logos se pintan ENCIMA de las ANIM ZONES (por defecto van
+        # debajo). Solo se puede marcar con LOGO UNDER activo (toggle_logo_under_mode lo habilita / desmarca).
+        self.logo_under_encima_var = ctk.BooleanVar(value=False)
+        self.chk_logo_under_encima = ctk.CTkCheckBox(self.col_left, text="Logo under over Anim Zones", font=ctk.CTkFont(size=11), variable=self.logo_under_encima_var, command=self.on_logo_under_encima_toggle, fg_color=self.c_magenta, state="disabled")
+        self.chk_logo_under_encima.pack(padx=20, pady=(0, 5), fill="x")
+
+        # v1.13: NO LOGOS BETWEEN ANIM ZONES (por campaña): ANIM ZONES seguidas por todo el perímetro, sin hotspots
+        self.no_logos_entre_anims_var = ctk.BooleanVar(value=False)
+        self.chk_no_logos_entre_anims = ctk.CTkCheckBox(self.col_left, text="No logos between anim zones", font=ctk.CTkFont(size=11), variable=self.no_logos_entre_anims_var, command=self.on_no_logos_entre_anims_toggle, fg_color=self.c_magenta)
+        self.chk_no_logos_entre_anims.pack(padx=20, pady=(0, 5), fill="x")
 
         # --- SECTION 2: STANDARD LOGOS DISTRIBUTION ---
         ctk.CTkLabel(self.col_left, text="STANDARD LOGOS DISTRIBUTION", font=ctk.CTkFont(size=12, weight="bold"), text_color="#A9A9A9").pack(anchor="w", padx=20, pady=(10, 2))
@@ -1392,6 +1430,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         CORE ENGINE PHYSICS & RULES:
         1. INDIRECT ANIM ZONE GENERATION (Crucial): You CANNOT directly create or set the quantity of "Anim Zones". The Python mathematical engine generates them automatically by filling remaining empty space after placing Static Logos.
         2. LOGOS AS SPACERS: To add Anim Zones, you MUST REDUCE static logo quantities (`qty_goal`, `qty_tl`, etc.) to free up physical pixels. To create visual separators between Anim Zones, you MUST INCREASE logo quantities. For example, to get "2 logos between animations in touchline", set `qty_tl`: 2.
+           NO LOGOS BETWEEN ANIM ZONES (checkbox "No logos between anim zones", per campaign, brand request): if the user asks to remove / delete the logos between the Anim Zones ("elimina los logos entre las ANIM ZONES", "sin logos entre animaciones", "no logos between anim zones", "ANIM ZONES seguidas por todo el perímetro"), set `no_logos_entre_anims`: true. That ticks the checkbox: hotspots (goals, corners, center) are ignored and Anim Zones run uninterrupted along the whole perimeter at native width, equally spaced; with LOGO UNDER the logos keep the standard distribution underneath and all of them disappear with the Anim Zones; with a standard logo no logos are placed. Set it to false only if the user asks to bring the logos between Anim Zones back (STANDARD). Do NOT try to do this by lowering `qty_tl` / `qty_goal` / `qty_corner`. Never set it on your own.
         3. SPACING & MARGINS: To add more empty/black space or distance between elements, INCREASE `margin` (e.g., from 20 to 40 or 60 px). To compact elements, DECREASE `margin`. `margin` is the Goal Line spacing and `margin_tl` the Touchline spacing: change only the one the user refers to (both if unspecified).
         4. STRETCH FIT vs. GAPS: If the user explicitly asks to eliminate gaps, remove black spaces, or "stretch fit", set `stretch_fit_per`: true and MANDATORILY set `stretch_limit`: 0.
         5. AMPLIFY MODE (Touchline 1st + 2nd row): `amplify` comes from the stadium profile; NEVER change it. Goal Lines are single row; the Touchline has a 2nd row on top and shows the SAME distribution rules, amplified (elements are as tall as both rows, so they are wider). All the usual keys apply to both; Touchline quantities (`qty_tl`, `qty_cb`, corners) take more space there.
@@ -1407,7 +1446,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
 """ + reglas_arq.REGLAS_PROMPT + """
         CRITICAL OUTPUT FORMAT:
         You are a strict configuration API. Return a MINIMAL valid JSON object containing ONLY the keys that need to be modified from the current state. Do NOT use markdown code blocks if possible, just pure JSON.
-        Valid keys you can include: "qty_goal", "qty_corner", "qty_cb", "qty_tl", "margin", "margin_tl", "stretch_limit", "squash_logos", "stretch_fit_per", "gl_offset", "corner_logo", "logo_under", "qty_gl_under", "qty_tl_under", "show_cb", "amplify", "invert_order", "max_anim_gl", "max_anim_tl", "explicacion", "requires_confirmation", "architecture_warning", "override".
+        Valid keys you can include: "no_logos_entre_anims", "qty_goal", "qty_corner", "qty_cb", "qty_tl", "margin", "margin_tl", "stretch_limit", "squash_logos", "stretch_fit_per", "gl_offset", "corner_logo", "logo_under", "qty_gl_under", "qty_tl_under", "show_cb", "amplify", "invert_order", "max_anim_gl", "max_anim_tl", "explicacion", "requires_confirmation", "architecture_warning", "override".
 
         The "explicacion" key MUST be included: a single, clear, professional sentence explaining the architectural change made.
         """
@@ -1602,7 +1641,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         # Sliders, chat y preview se aplican juntos en el hilo principal (y nada si se canceló)
         self.after(0, self._on_solver_done, gen, slider_args, msg, flags)
 
-    def aplicar_parametros_ia(self, qty_goal: int, qty_corner: int, qty_cb: int, qty_tl: int, stretch_limit: int, squash_logos: bool, stretch_fit_per: bool, gl_offset: int, corner_logo: bool, logo_under: bool = False, qty_gl_under: int = 1, qty_tl_under: int = 1, show_cb: bool = True, amplify: bool = False, invert_order: bool = False, max_anim_gl: int = 0, max_anim_tl: int = 0, margin: int = 20, margin_tl: int = -1, overrides: dict = None, pedidas=()) -> dict:
+    def aplicar_parametros_ia(self, qty_goal: int, qty_corner: int, qty_cb: int, qty_tl: int, stretch_limit: int, squash_logos: bool, stretch_fit_per: bool, gl_offset: int, corner_logo: bool, logo_under: bool = False, qty_gl_under: int = 1, qty_tl_under: int = 1, show_cb: bool = True, amplify: bool = False, invert_order: bool = False, max_anim_gl: int = 0, max_anim_tl: int = 0, margin: int = 20, margin_tl: int = -1, overrides: dict = None, pedidas=(), no_logos_entre_anims=None) -> dict:
         self.reset_zooms_and_pan()
         # v1.08: excepciones de arquitectura: las ya confirmadas + las nuevas. Pedir logos en el goal anula
         # la de porterías sin logos (vuelve el reparto automático).
@@ -1611,6 +1650,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         if int(qty_goal or 0) > 0:
             ov.pop("allow_no_goal_logos", None)
         amplify = bool(amplify) and AMPLIFY_ACTIVO   # v0.91: AMPLIFY desactivado de momento
+        if no_logos_entre_anims is None:   # v1.13: el chat no lo ha pedido -> lo que diga el checkbox
+            no_logos_entre_anims = self.no_logos_entre_anims_var.get()
+        no_logos_entre_anims = bool(no_logos_entre_anims)
         config_prueba = {
             "stretch_limit": stretch_limit, "squash_logos": squash_logos, "stretch_fit_per": stretch_fit_per,
             "qty_goal": qty_goal, "qty_corner": qty_corner, "qty_cb": qty_cb, "qty_tl": qty_tl, 
@@ -1624,6 +1666,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             "even_spacing": getattr(self, "current_even_spacing", True),   # v0.62: el chat también reparte el espacio
             "edge_case": getattr(self, "edge_case_actual", None),
             "amplify_geo": getattr(self, "amplify_geo_actual", None),    # v0.95
+            "no_logos_entre_anims": no_logos_entre_anims,                                # v1.13
             **self._config_f2(),
         }
         if ov:
@@ -1667,6 +1710,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                     self.after(0, self.append_chat, "System AI", msg_goal)
                     extra = (f" Also, the goal now has {qty_goal} logos because they fit automatically "
                              "(tell the user).")
+            if no_logos_entre_anims != bool(self.no_logos_entre_anims_var.get()):   # v1.13: antes que los sliders (FIFO)
+                self.after(0, self.no_logos_entre_anims_var.set, no_logos_entre_anims)
             self.after(0, self._actualizar_sliders_desde_ia, qty_goal, qty_corner, qty_cb, qty_tl, stretch_limit, squash_logos, stretch_fit_per, gl_offset, corner_logo, logo_under, qty_gl_under, qty_tl_under, show_cb, amplify, invert_order, max_anim_gl, max_anim_tl, margin_simulado, True, config_prueba["margin_tl"], ov)
             
             return {
@@ -1895,6 +1940,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             max_anim_tl=g("max_anim_tl", int(self.max_anim_tl_slider.get())),
             overrides=overrides,
             pedidas=tuple(k for k in reglas_arq.CLAVES_PARAMETRO if k in datos_ia),
+            no_logos_entre_anims=datos_ia.get("no_logos_entre_anims"),   # v1.13
         )
         if resultado["status"] == "OVERLAP ERROR":
             self.after(0, self.append_chat, "System Warning", resultado["mensaje"])
@@ -2281,7 +2327,53 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             self.lbl_max_anim_tl_title.configure(text_color=color_normal)
             self.max_anim_gl_label.configure(text_color=color_normal)
             self.max_anim_tl_label.configure(text_color=color_normal)
+        if getattr(self, "no_logos_entre_anims_var", None) is not None and self.no_logos_entre_anims_var.get():
+            # v1.13: NO LOGOS BETWEEN ANIM ZONES no usa hotspots ni zonas: las cantidades de logos fijos y los topes de ANIM
+            # ZONES no hacen nada (solo cuentan Qty GL / TL Under con LOGO UNDER, margin y stretch)
+            for sl in (self.qty_goal_slider, self.qty_corner_slider, self.qty_cb_slider, self.qty_tl_slider,
+                       self.max_anim_gl_slider, self.max_anim_tl_slider):
+                sl.configure(state="disabled")
+            for lb in (self.lbl_qty_goal_title, self.lbl_qty_corner_title, self.lbl_qty_cb_title,
+                       self.lbl_qty_tl_title, self.qty_goal_label, self.qty_corner_label, self.qty_cb_label,
+                       self.qty_tl_label, self.lbl_max_anim_gl_title, self.lbl_max_anim_tl_title,
+                       self.max_anim_gl_label, self.max_anim_tl_label):
+                lb.configure(text_color="gray")
+            self.chk_no_logos_entre_anims.configure(text_color=self.c_magenta)
+        elif hasattr(self, "chk_no_logos_entre_anims"):
+            if not is_under:
+                self.max_anim_gl_slider.configure(state="normal")
+                self.max_anim_tl_slider.configure(state="normal")
+                for lb in (self.lbl_max_anim_gl_title, self.lbl_max_anim_tl_title, self.max_anim_gl_label,
+                           self.max_anim_tl_label):
+                    lb.configure(text_color=self.c_text_dark)
+            self.chk_no_logos_entre_anims.configure(text_color=self.c_text_dark)
+        if hasattr(self, "chk_logo_under_encima"):
+            # v1.14: "Logo under over Anim Zones" solo con LOGO UNDER; sin él se desmarca y se bloquea
+            if not is_under:
+                self.logo_under_encima_var.set(False)
+            self.chk_logo_under_encima.configure(state="normal" if is_under else "disabled",
+                                                 text_color=(self.c_magenta if self.logo_under_encima_var.get() else self.c_text_dark)
+                                                 if is_under else "gray")
         self.trigger_update()
+
+    def on_logo_under_encima_toggle(self):
+        """v1.14: orden de pintado en LOGO UNDER (logos debajo / encima de las ANIM ZONES). No cambia el reparto: se repinta."""
+        if not self.logo_under_var.get():
+            self.logo_under_encima_var.set(False)
+        elif self.logo_under_encima_var.get():
+            self.append_chat("Archie", "Logo under over Anim Zones: LOGO UNDER logos are now painted ON TOP of the ANIM ZONES "
+                                       "(preview, render and AE). Untick it to paint them underneath again.")
+        self.toggle_logo_under_mode()
+
+    def on_no_logos_entre_anims_toggle(self):
+        """v1.13: STANDARD <-> NO LOGOS BETWEEN ANIM ZONES en la campaña activa. Solo cambia el reparto: se repinta."""
+        if self.no_logos_entre_anims_var.get():
+            self.append_chat("Archie", "No logos between anim zones: hotspots are ignored and ANIM ZONES run uninterrupted "
+                                       "along the whole perimeter, equally spaced. " + ("LOGO UNDER logos keep their standard "
+                                       "position underneath and all of them disappear with the ANIM ZONES."
+                                       if self.logo_under_var.get() else "No logos are placed.")
+                                       + " Untick it to go back to STANDARD.")
+        self.toggle_logo_under_mode()   # bloquea / libera los sliders y repinta
 
     def check_and_activate_logo_under(self, file_path):
         if not file_path: return
@@ -2417,6 +2509,13 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             traceback.print_exc()
             return 15, 15
 
+    # ---------- v1.12: modo STRIPS ----------
+    def on_mode_change(self, modo):
+        if self.solver_busy and modo == MODO_STRIPS:
+            self.mode_var.set(MODO_SYSTEM)
+            return
+        self.strips.cambiar_modo(modo)
+
     def load_stadium_library(self):
         with medir("Specs de estadios (Google Sheets / stadium_cache)"):   # v1.05
             data, self.stadium_source = cargar_estadios(CONFIG_DIR, fallback_dirs=[os.path.join(BASE_DIR, "Config")])
@@ -2424,6 +2523,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
 
     def refresh_stadium_library(self):
         """Relee la hoja en un hilo aparte para no congelar la UI."""
+        if self.modo_strips:   # v1.12: en modo STRIPS el ↺ relee la pestaña de strips
+            self.strips.recargar()
+            return
         self.btn_refresh_stadiums.configure(state="disabled", text="…")
 
         def worker():
@@ -2455,6 +2557,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             self.on_stadium_change("Custom")
     
     def filter_stadium_dropdown(self, *args):
+        if getattr(self, "modo_strips", False):   # v1.12
+            self.strips.filtrar_estadios(self.stadium_search_var.get())
+            return
         query = self.stadium_search_var.get().lower().strip()
         all_stadiums = list(self.stadium_data.keys())
         
@@ -2473,6 +2578,12 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
     def on_search_return(self, event=None):
         query = self.stadium_search_var.get().lower().strip()
         if not query: return
+        if self.modo_strips:   # v1.12
+            encontrados = self.strips.filtrar_estadios(query)
+            if encontrados:   # Enter: marca el primero (abre su pestaña)
+                self.strips.anadir_estadio(encontrados[0])
+                self.strips._pintar_selector()
+            return
         all_stadiums = list(self.stadium_data.keys())
         matches = [s for s in all_stadiums if query in s.lower()]
         if matches:
@@ -2521,6 +2632,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         return False
 
     def on_stadium_change(self, choice):
+        if getattr(self, "modo_strips", False):   # v1.12
+            return self.strips.on_estadio(choice)
         if choice == "No matches found" or choice not in self.stadium_data: return
         self._quitar_candado_media()   # v1.11
         panel = getattr(self, "campaign_panel", None)
@@ -2667,6 +2780,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             "under_hotspots": getattr(self, "current_under_hotspots", True),      # v0.61
             "even_spacing": getattr(self, "current_even_spacing", True),          # v0.62
             **({"overrides": dict(self.arch_overrides)} if getattr(self, "arch_overrides", None) else {}),  # v1.08
+            "no_logos_entre_anims": self.no_logos_entre_anims_var.get(),                           # v1.13
+            "logo_under_encima": bool(self.logo_under_var.get() and self.logo_under_encima_var.get()),   # v1.14
         }
 
     # ---------------------------------------------------------------- v0.58: campañas
@@ -2675,6 +2790,11 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         Config/referencias la próxima vez que calcula (plantillas por similitud + pesos de la puntuación)."""
         if not self.architecture_created:
             self.append_chat("Archie", "★ Create the architecture first, then save it as a reference.")
+            return
+        if self.no_logos_entre_anims_var.get():
+            # v1.13: NO LOGOS BETWEEN ANIM ZONES no sale del solver de hotspots: no sirve como referencia aprobada
+            self.append_chat("Archie", "★ 'No logos between ANIM ZONES' architectures are not saved as references (the hotspot "
+                                       "solver learns from STANDARD architectures only).")
             return
         datos = self.calcular_layout()
         if not datos:
@@ -3094,6 +3214,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         self.current_under_hotspots = bool(cfg.get("under_hotspots", False))  # JSON antiguos: como antes
         self.current_even_spacing = bool(cfg.get("even_spacing", False))      # v0.62 (JSON antiguos: como antes)
         self.arch_overrides = dict(cfg.get("overrides") or {})               # v1.08
+        self.no_logos_entre_anims_var.set(bool(cfg.get("no_logos_entre_anims", False)))      # v1.13: por campaña
+        self.logo_under_encima_var.set(bool(cfg.get("logo_under_encima", False)))            # v1.14: por campaña
         self.architecture_created = True
         self.arch_stadium = self.stadium_selector_global.get()
         self.arch_key = self.solver_key = self._arch_key()   # v0.66: arquitectura guardada = aprobada
@@ -3156,11 +3278,22 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                         "height": sys_h
                     }
                 }
+                if es_mega_strip(w_total, h_total, sys_w, sys_h):   # v1.15: System File sin apilar (strip tal cual)
+                    res["system_file"]["mega_strip"] = True
+                    sectores = self._sectores_estadio(w_total, h_total, sys_w, sys_h)
+                    if sectores:   # v1.15: un System File por sector (SECTOR LEFT / RIGHT), sin el CB del medio
+                        res["system_file"]["sectores"] = sectores
                 edge = config["edge_case"] or {}
                 if edge.get("tramos"):
                     res["system_file"]["tramos"] = edge["tramos"]
                 if edge.get("zonas_negras"):
                     res["zonas_negras"] = edge["zonas_negras"]
+                # v1.15: AMPLIFY -> los 2 System Files (1st / 2nd row) resueltos para After Effects
+                salidas = salidas_ae(res, {"canvas_width": sys_w, "canvas_height": sys_h, "canvas_mask": sys_mask,
+                                           "offset_x": res["system_file"]["offset"]["x"],
+                                           "offset_y": res["system_file"]["offset"]["y"]})
+                if salidas:
+                    res["system_file"]["salidas"] = salidas
             return res
         except Exception as e:
             traceback.print_exc()
@@ -3174,6 +3307,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
     def trigger_update(self, event=None, *args):
         """Marca la preview como pendiente y, si ya hay arquitectura, la recalcula sola tras una pausa corta."""
         if not hasattr(self, "lbl_preview_status"): return
+        if getattr(self, "modo_strips", False):   # v1.12: en STRIPS los ELEMENTS van al trabajo activo
+            self.strips.on_media_change()
+            return
         self._mv_check_firma()   # v0.71: otro estadio / tamaño / ELEMENTS -> vuelta al modo automático
         if getattr(self, "campaign_panel", None): self.campaign_panel.on_ui_change()  # v0.58
         self.preview_dirty = True
@@ -3443,6 +3579,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                 "gl_offset_pct": self.offset_slider.get() / 100.0,
                 "files": self._archivos_preview(),
             }
+            mega = es_mega_strip(w_total, h_total, params["sys_w"], params["sys_h"])   # v1.15
+            self._mostrar_mega_strip(mega, (datos.get("system_file") or {}).get("sectores") if mega else None)
             if params["sys_w"] - params["sys_mask"] <= 0: raise ValueError("Mask > Width")
         except Exception as e:
             traceback.print_exc()
@@ -3665,7 +3803,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                             if pil_cb_raw is None: pil_cb_raw = Image.new("RGBA", (100, eh), (255, 0, 0, 255))
                             memo[k] = aplicar_letterbox_pil(pil_cb_raw, e["width"], eh, PREVIEW_RESAMPLE)
                         cb_letterbox = memo[k]
-                        master.paste(cb_letterbox, (e["x_absoluta"], ey), cb_letterbox)
+                        sobre(master, cb_letterbox, (e["x_absoluta"], ey))
                     else:
                         master.paste(Image.new("RGBA", (e["width"], eh), (0,0,0,255)), (e["x_absoluta"], ey))
                 elif e["tipo"] == "anim_zone":
@@ -3679,7 +3817,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                     if logos_debajo:
                         anims_diferidas.append((anim_img, (e["x_absoluta"], ey)))
                     else:
-                        master.paste(anim_img, (e["x_absoluta"], ey), anim_img)
+                        sobre(master, anim_img, (e["x_absoluta"], ey))   # v1.14: ver video_player.sobre
 
         for zona in ([] if solo_textos else datos["zonas"].values()):
             for e in zona["elementos"]:
@@ -3693,10 +3831,10 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                         logo_img = frame_memo[k]
                     else:
                         logo_img = resized(("logo", logo_path), pil_logo_raw, (e["width"], eh))
-                    master.paste(logo_img, (e["x_absoluta"], ey), logo_img)
+                    sobre(master, logo_img, (e["x_absoluta"], ey))
 
         for anim_img, apos in anims_diferidas:
-            master.paste(anim_img, apos, anim_img)
+            sobre(master, anim_img, apos)
 
         pintar_zonas_negras(master, edge_de(datos).get("zonas_negras"))  # v0.52: brands reservados
         pintar_sin_led(master, datos)   # v0.95: AMPLIFY, sin pantalla encima de las Goal Lines
@@ -3725,13 +3863,42 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         )
         return res, sys_canvas
 
+    def _sectores_estadio(self, w_total, h_total, sys_w, sys_h):
+        """v1.15: sectores del estadio elegido (celda Canvas Width '24960 (11880/11880)'), si siguen valiendo."""
+        try:
+            perfil = (getattr(self, "stadium_data", None) or {}).get(self.stadium_selector_global.get()) or {}
+        except Exception:
+            perfil = {}
+        return sectores_para(perfil.get("Sectors"), w_total, h_total, sys_w, sys_h)
+
+    def _mostrar_mega_strip(self, mega, sectores=None):
+        """v1.15: etiqueta 'MEGA STRIP · no stack' (o 'MEGA STRIP · 2 SECTORS (11880 / 11880)') junto al título del
+        System File Preview. La preview sigue siendo el strip entero; los sectores son los archivos que se renderizan."""
+        lbl = getattr(self, "lbl_mega_strip", None)
+        if lbl is None:
+            return
+        if sectores:
+            texto = f"MEGA STRIP · {len(sectores)} SECTORS (" + " / ".join(str(s["w"]) for s in sectores) + ")"
+        else:
+            texto = "MEGA STRIP · no stack"
+        if lbl.cget("text") != texto:
+            lbl.configure(text=texto)
+        if bool(mega) == self._mega_strip_visible:
+            return
+        self._mega_strip_visible = bool(mega)
+        if mega:
+            lbl.pack(side="left", padx=(12, 0))
+        else:
+            lbl.pack_forget()
+
     @staticmethod
     def _filas_system(p):
         """Cómo se reparte el strip en el System File:
         ([(x_ini, x_fin, x_lienzo, y_lienzo)], (y0, y1) del strip, (sys_w, sys_h, sys_mask) del lienzo)."""
         datos, w_total, h_total = p["datos"], p["w_total"], p["h_total"]
         sys_in = {"canvas_width": p["sys_w"], "canvas_height": p["sys_h"], "canvas_mask": p["sys_mask"],
-                  "offset_x": p["sys_off_x"], "offset_y": p["sys_off_y"]}
+                  "offset_x": p["sys_off_x"], "offset_y": p["sys_off_y"],
+                  "mega_strip": es_mega_strip(w_total, h_total, p["sys_w"], p["sys_h"])}   # v1.15
         fila = None
         if geo_de_datos(datos) and p["row_idx"] is not None:
             fila = "1ST_ROW" if p["row_idx"] == 1 else "2ND_ROW"
@@ -3831,6 +3998,22 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         # v0.98: 2 rows -> en la arquitectura las Goal Lines solo muestran la 1st row
         segmentos = [s + (v,) for s, v in zip(segmentos, franjas_arquitectura(datos, h_total))]
         escena = Escena(static_res, restar_zonas(segmentos, negras), h_total, instancias, videos)
+        if os.getenv("ARCHIE_DUMP_ESCENA") == "1":   # v1.14: diagnóstico (franjas en los bordes con alfa)
+            try:
+                carpeta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "_debug_alpha")
+                os.makedirs(carpeta, exist_ok=True)
+                static_res.save(os.path.join(carpeta, "dump_static.png"))
+                with open(os.path.join(carpeta, "dump_escena.json"), "w", encoding="utf-8") as f:
+                    json.dump({"w_total": w_total, "h_total": h_total, "logos_debajo": logos_debajo,
+                               "segmentos": [list(map(lambda v: v if not isinstance(v, tuple) else list(v), s)) for s in segmentos],
+                               "videos": {k: v for k, v in videos.items()},
+                               "instancias": [dict({k: v for k, v in i.items() if k != "src"},
+                                                   src=i["src"] if isinstance(i["src"], str) else f"<img {i['src'].size} {i['src'].mode}>")
+                                              for i in instancias],
+                               "datos": datos}, f, indent=1, default=str)
+                print("  [DUMP] escena guardada en _debug_alpha")
+            except Exception as e:
+                log_error(f"DUMP escena: {e}")
         # v0.39: mismas instancias, colocadas en las filas del System File
         filas, v_slice, _ = self._filas_system(p)
         escena_sys = Escena(static_sys, restar_zonas(filas, negras), h_total, instancias, videos, v_slice=v_slice)

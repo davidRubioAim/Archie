@@ -1,5 +1,5 @@
 /**
- * ArchieControl.gs  (Archie v0.87 · worker silencioso)
+ * ArchieControl.gs  (Archie v1.12 · worker silencioso · código de la celda enlazado a su carpeta de Drive)
  *
  * Script de la hoja "AIM Sport - Archie Campaigns". Hace de puente entre la hoja y el worker de Archie
  * (Core/archie_worker.py) que corre en el PC del estudio:
@@ -409,6 +409,7 @@ function paint_(req) {
     if (String(cell.getDisplayValue() || '').trim() !== String(c.code || '')) { skipped++; return; }
     cell.setBackground(c.bg || null);
     if (c.note) cell.setNote(c.note); else cell.clearNote();
+    linkCode_(cell, c.note);
   });
   (req.progress || []).forEach(function (p) {
     sh.getRange(PROGRESS_TEXT_ROW, p.col).setValue(p.text || '');
@@ -469,6 +470,21 @@ function stadiumList_(names) {
   });
   if (fixed) row.setValues(vals);
   return {ok: true, fixed: fixed};
+}
+
+/**
+ * v1.12: las notas son texto plano (no admiten links), así que el link de Drive va en el propio código de la
+ * celda (rich text): al hacer clic en la celda sale el chip con el link. La URL es la primera de Drive que
+ * aparece en la nota; si la nota ya no tiene ninguna (borrado, re-render, Elements cambiados) se quita el link.
+ */
+function linkCode_(cell, note) {
+  if (cell.getFormula()) return;
+  var rt = cell.getRichTextValue();          // null si la celda no es texto
+  if (!rt || !rt.getText()) return;
+  var m = /https:\/\/drive\.google\.com\/[^\s]+/.exec(String(note || ''));
+  var url = m ? m[0] : null;
+  if ((rt.getLinkUrl() || null) === url) return;
+  cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText(rt.getText()).setLinkUrl(url).build());
 }
 
 function child_(parent, name) {

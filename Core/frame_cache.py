@@ -107,6 +107,9 @@ def olvidar_firmas():
         _SIGS.clear()
 
 
+_ALFA_LOG = set()   # v1.14
+
+
 class FrameCache:
     def __init__(self, max_bytes=1500 * 1024 * 1024, workers=None):
         self.max_bytes = max_bytes
@@ -266,8 +269,12 @@ class FrameCache:
         data = data[:expected]
         try:  # v0.87: alfa premultiplicado (ProRes 4444 de AE) -> recto, sin rebaba negra en la preview
             from alpha_utils import es_premultiplicado, despremultiplicar
-            if es_premultiplicado(path):
+            premult = es_premultiplicado(path)
+            if premult:
                 data = despremultiplicar(data, out_w, out_h)
+            if path not in _ALFA_LOG:   # v1.14: diagnóstico (ARCHIE_DEBUG=1), una vez por archivo
+                _ALFA_LOG.add(path)
+                debug(f"FrameCache: {os.path.basename(path)} alfa {'premultiplicado -> recto' if premult else 'recto'}")
         except Exception as e:
             debug(f"FrameCache: no se pudo comprobar el alfa de '{os.path.basename(path)}': {e}")
         arr = np.frombuffer(data, dtype=np.uint8).reshape((out_h, out_w, 4))

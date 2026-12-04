@@ -165,6 +165,50 @@
         return rows;
     }
 
+    // v1.15: lienzo al menos tan ancho como el strip y no más alto que una fila -> MEGA STRIP (System File sin apilar)
+    function isMegaStrip(w, h, cw, ch) {
+        return w > 0 && h > 0 && cw >= w && ch > 0 && ch <= h;
+    }
+
+    // v1.15: celda Canvas Width -> {width, sectors, error}. "3840" / "24960 (11880px/11880px)" con salto de línea / "24,960 (11880 / 11880)"
+    function parseCanvasWidth(raw) {
+        var s = strTrim(String(raw === undefined || raw === null ? "" : raw));
+        if (!s || s === "-") return { width: null, sectors: null, error: null };
+        var m = s.match(/^(\d[\d.,]*)\s*(?:px)?\s*(?:\(([\s\S]*)\))?\s*$/i);
+        if (!m) return { width: null, sectors: null, error: null };
+        var width = parseInt(m[1].replace(/[.,\s]/g, ""), 10);
+        if (m[2] === undefined || m[2] === null || m[2] === "") return { width: width, sectors: null, error: null };
+        var parts = m[2].split("/"), sectors = [];
+        for (var i = 0; i < parts.length; i++) {
+            var pm = strTrim(parts[i]).match(/^(\d[\d.,]*)\s*(?:px)?$/i);
+            if (!pm) return { width: width, sectors: null, error: "'" + cleanName(s) + "': sectores no válidos" };
+            sectors.push(parseInt(pm[1].replace(/[.,\s]/g, ""), 10));
+        }
+        return { width: width, sectors: sectors, error: null };
+    }
+
+    // v1.15: anchos -> [{name, x0, w}] (el primero en 0, el último acaba en W; lo que sobra es el CB del medio).
+    // Devuelve un texto con el error si no valen.
+    function sectorsFromWidths(W, widths) {
+        if (!widths || widths.length < 2) return "hacen falta al menos 2 sectores";
+        var sum = 0, i;
+        for (i = 0; i < widths.length; i++) {
+            if (!(widths[i] > 0)) return "sector de ancho 0";
+            if (widths[i] > 16384) return "sector de más de 16384 px";
+            sum += widths[i];
+        }
+        var leftover = W - sum;
+        if (leftover < 0) return "los sectores (" + widths.join("+") + " = " + sum + ") no caben en " + W;
+        var gaps = widths.length - 1, out = [], x = 0;
+        for (i = 0; i < widths.length; i++) {
+            if (i === widths.length - 1) x = W - widths[i];
+            var nm = widths.length === 2 ? (i === 0 ? "SECTOR LEFT" : "SECTOR RIGHT") : ("SECTOR " + (i + 1));
+            out.push({ name: nm, x0: x, w: widths[i] });
+            x += widths[i] + Math.floor(leftover / gaps) + (i < leftover % gaps ? 1 : 0);
+        }
+        return out;
+    }
+
     function parseSheetRows(rows) {
         var headerIdx = -1, r, c;
         for (r = 0; r < rows.length && headerIdx < 0; r++) {
@@ -205,15 +249,42 @@
                     if (cleanName(raw)) profile[key] = cleanName(raw).toUpperCase();
                     continue;
                 }
+                if (key === "Canvas Width") {
+                    // v1.15: "24960" + salto de línea + "(11880/11880)" -> Canvas Width 24960 + sectores (MEGA STRIP por sectores)
+                    var cwParsed = parseCanvasWidth(raw);
+                    if (cwParsed.error) { profile["_errorCanvas"] = cwParsed.error; continue; }
+                    if (cwParsed.width !== null) profile[key] = cwParsed.width;
+                    if (cwParsed.sectors) profile["_sectores"] = cwParsed.sectors;
+                    continue;
+                }
                 var val = toInt(raw);
                 if (val !== null) profile[key] = val;
             }
+            var errorCanvas = profile["_errorCanvas"], anchosSector = profile["_sectores"];
+            delete profile["_errorCanvas"];
+            delete profile["_sectores"];
+            if (errorCanvas) { warnings.push(name + ": Canvas Width " + errorCanvas + " (fila " + lineNo + ")"); continue; }
             if (!hasCompetitionCol) profile["Competition"] = inferCompetition(name);
 
             var bad = [];
             for (m = 0; m < REQUIRED.length; m++) if (!profile[REQUIRED[m]]) bad.push(REQUIRED[m]);
             if (bad.length) { warnings.push(name + ": falta " + bad.join(", ") + " (fila " + lineNo + ")"); continue; }
-            if (profile["Canvas Height"] > 4320 || profile["Canvas Width"] > 8192) {
+            // v1.15: MEGA STRIP (CSKA Sofia, Pafos...): el System File es el perímetro entero en una línea, sin apilar.
+            // Solo para ellos no hay límite 8192x4320 (AE admite comps de hasta 30000 px).
+            if (anchosSector) {
+                // v1.15: un System File por sector (SECTOR LEFT / SECTOR RIGHT), sin el hueco del medio (CB)
+                var errSec = null;
+                if (profile["Canvas Width"] !== profile["Width"]) errSec = "Canvas Width distinto del perímetro";
+                else if (!(profile["Canvas Height"] > 0 && profile["Canvas Height"] <= profile["Height"])) errSec = "Canvas Height no es de una fila";
+                else {
+                    var secs = sectorsFromWidths(profile["Width"], anchosSector);
+                    if (typeof secs === "string") errSec = secs; else profile["Sectors"] = secs;
+                }
+                if (errSec) { warnings.push(name + ": sectores no válidos (" + errSec + ") (fila " + lineNo + ")"); continue; }
+                profile["Mega Strip"] = true;
+            } else if (isMegaStrip(profile["Width"], profile["Height"], profile["Canvas Width"], profile["Canvas Height"])) {
+                profile["Mega Strip"] = true;
+            } else if (profile["Canvas Height"] > 4320 || profile["Canvas Width"] > 8192) {
                 warnings.push(name + ": canvas no válido " + profile["Canvas Width"] + "x" + profile["Canvas Height"] + " (fila " + lineNo + ")");
                 continue;
             }
@@ -1596,9 +1667,160 @@
     }
 
     // --- PROCESAMIENTO DESDE JSON ---
+    // v1.15 (Archie modo STRIPS): JSON de un trabajo (estadio x campaña) con todos sus strips.
+    // Una comp por strip (ancho x alto, duración y fps del sheet) con el fondo en mosaico, los LOGO / ANIM en su sitio
+    // (las ANIM hacen loop) y una OUTPUT_<código> por strip.
+    function isStripsJSON(data) {
+        if (!data) return false;
+        var mode = (data.archie && data.archie.mode) ? String(data.archie.mode) : String(data.proyecto || "");
+        return mode.toUpperCase() === "STRIPS";
+    }
+
+    function stripCompName(st) {
+        var code = st.label || st.code || st.display || st.id || "STRIP";
+        return String(code).replace(/[^A-Za-z0-9_\-\. ]+/g, "_").replace(/\s+/g, "_");
+    }
+
+    function importArchieAsset(rawPath, inputFolder) {
+        if (!rawPath) return null;
+        for (var i = 1; i <= inputFolder.numItems; i++) {
+            var item = inputFolder.item(i);
+            if (item instanceof FootageItem && item.file && item.file.fsName === new File(rawPath).fsName) return item;
+        }
+        var targetFile = new File(rawPath);
+        if (!targetFile.exists) {
+            var altPath = rawPath;
+            if (rawPath.indexOf("192.168.110.242") !== -1) altPath = rawPath.replace("192.168.110.242", "192.168.20.242");
+            else if (rawPath.indexOf("192.168.20.242") !== -1) altPath = rawPath.replace("192.168.20.242", "192.168.110.242");
+            targetFile = new File(altPath);
+            if (!targetFile.exists) {
+                targetFile = File.openDialog("ASSET OFFLINE: Selecciona manualmente el archivo para " + rawPath.substring(rawPath.lastIndexOf("/") + 1));
+                if (!targetFile || !targetFile.exists) return null;
+            }
+        }
+        try {
+            var imported = app.project.importFile(new ImportOptions(targetFile));
+            imported.parentFolder = inputFolder;
+            return imported;
+        } catch (e) { return null; }
+    }
+
+    function holdFirstFrame(layer) {
+        if (!layer.canSetTimeRemapEnabled) return;
+        layer.timeRemapEnabled = true;
+        var tr = layer.property("ADBE Time Remapping");
+        while (tr.numKeys > 1) { tr.removeKey(2); }
+        if (tr.numKeys === 1) tr.setInterpolationTypeAtKey(1, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.HOLD);
+    }
+
+    function loopToComp(layer, comp) {
+        // ANIM más corta que el strip: loop hasta el final (como el render de Archie)
+        if (!layer.canSetTimeRemapEnabled || !layer.source || !(layer.source.duration > 0)) return;
+        if (layer.source.duration >= comp.duration - 0.001) return;
+        layer.timeRemapEnabled = true;
+        layer.property("ADBE Time Remapping").expression = "loopOut('cycle')";
+        layer.outPoint = comp.duration;
+    }
+
+    function executeStripsJSON(jsonItem, data) {
+        var fileName = decodeURIComponent(jsonItem.name);
+        var rawName = fileName.replace(/\.[^\.]+$/, "");
+        var archie = data.archie || {};
+        var strips = data.strips || [];
+        if (!strips.length) { alert("El JSON de STRIPS no tiene strips: " + fileName); return false; }
+
+        app.beginUndoGroup("Procesar JSON STRIPS Archie: " + rawName);
+        function folder(name, parent) {
+            var p = parent ? parent : app.project.rootFolder;
+            for (var i = 1; i <= p.numItems; i++) {
+                if (p.item(i) instanceof FolderItem && p.item(i).name === name) return p.item(i);
+            }
+            var f = app.project.items.addFolder(name);
+            f.parentFolder = p;
+            return f;
+        }
+        var fMaster = folder(rawName, app.project.rootFolder);
+        jsonItem.parentFolder = fMaster;
+        var fOutput = folder("00_Output", fMaster);
+        var fInput = folder("01_Input", fMaster);
+        var fStrips = folder("02_Strips", fMaster);
+
+        var fuentes = data.archivos_fuente || archie.files || {};
+        var bgFootage = importArchieAsset(fuentes.background, fInput);
+        var logoFootage = importArchieAsset(fuentes.static_logo, fInput);
+        var anims = [], paths = fuentes.anim_zones || (fuentes.anim_zone ? [fuentes.anim_zone] : []);
+        for (var a = 0; a < paths.length; a++) {
+            var af = importArchieAsset(paths[a], fInput);
+            if (af) anims.push(af);
+        }
+
+        var firstOut = null;
+        for (var s = 0; s < strips.length; s++) {
+            var st = strips[s];
+            var W = Math.max(1, Math.round(st.width || (st.dimensiones_globales || {}).width || 1));
+            var H = Math.max(1, Math.round(st.height || (st.dimensiones_globales || {}).height || 1));
+            var fps = (st.fps > 0 && st.fps <= 120) ? st.fps : ((data.fps > 0) ? data.fps : 25);
+            var dur = (st.duracion_forzada > 0) ? st.duracion_forzada : ((st.duration > 0) ? st.duration : 10);
+            var nm = stripCompName(st);
+            var comp = app.project.items.addComp("STRIP_" + nm, W, H, 1.0, dur, fps);
+            comp.parentFolder = fStrips;
+
+            // fondo en mosaico al alto del strip
+            if (bgFootage) {
+                var bw = Math.max(1, Math.round(bgFootage.width * H / bgFootage.height));
+                for (var bx = 0; bx < W; bx += bw) {
+                    var bl = comp.layers.add(bgFootage);
+                    bl.name = "BACKGROUND";
+                    bl.property("Anchor Point").setValue([0, 0]);
+                    bl.property("Position").setValue([bx, 0]);
+                    bl.property("Scale").setValue([(bw / bgFootage.width) * 100, (H / bgFootage.height) * 100]);
+                    if (st.bg_frozen) holdFirstFrame(bl); else loopToComp(bl, comp);
+                    bl.moveToEnd();
+                    bl.label = 1;
+                    bl.locked = true;
+                }
+            }
+
+            var cfg = st.config || {};
+            var logosDebajo = !!cfg.logo_under && !cfg.logo_under_encima;
+            var zona = (st.zonas && st.zonas.STRIP) ? st.zonas.STRIP : null;
+            var els = zona ? (zona.elementos || []) : [];
+            var animLayers = [];
+            for (var e = 0; e < els.length; e++) {
+                var el = els[e];
+                var src = null;
+                if (el.tipo === "anim_zone") src = anims.length ? anims[(el.anim_idx || 0) % anims.length] : null;
+                else if (el.tipo === "static_logo") src = logoFootage;
+                if (!src) continue;
+                var ly = comp.layers.add(src);
+                ly.property("Anchor Point").setValue([0, 0]);
+                var ey = (typeof el.y === "number") ? el.y : 0;
+                var eh = (typeof el.h === "number" && el.h > 0) ? el.h : H;
+                ly.property("Position").setValue([el.x_absoluta || 0, ey]);
+                ly.property("Scale").setValue([(el.width / src.width) * 100, (eh / src.height) * 100]);
+                if (el.frozen || el.logo_under_type === "frozen") holdFirstFrame(ly);
+                else loopToComp(ly, comp);
+                if (el.tipo === "anim_zone") { ly.label = 9; animLayers.push(ly); }
+                else ly.label = 2;
+            }
+            if (logosDebajo) {
+                for (var al = animLayers.length - 1; al >= 0; al--) animLayers[al].moveToBeginning();
+            }
+
+            var out = app.project.items.addComp("OUTPUT_" + nm, W, H, 1.0, dur, fps);
+            out.parentFolder = fOutput;
+            out.layers.add(comp);
+            if (!firstOut) firstOut = out;
+        }
+        app.endUndoGroup();
+        if (firstOut) firstOut.openInViewer();
+        return true;
+    }
+
     function executeFromJSONItem(jsonItem, withPreview) {
         var data = parseJSONFile(jsonItem.file);
         if (!data) return false;
+        if (isStripsJSON(data)) return executeStripsJSON(jsonItem, data);   // v1.15: JSON del modo STRIPS
 
         var fileName = decodeURIComponent(jsonItem.name);
         var rawName = fileName.replace(/\.[^\.]+$/, ""); 
@@ -1698,13 +1920,26 @@
             "Canvas Height": data.system_file ? data.system_file.height : 2160,
             "Canvas Mask": (data.system_file && data.system_file.mask) ? data.system_file.mask.width : 0,
             "Offset X": (data.system_file && data.system_file.offset) ? data.system_file.offset.x : 0,
-            "Offset Y": (data.system_file && data.system_file.offset) ? data.system_file.offset.y : 0
+            "Offset Y": (data.system_file && data.system_file.offset) ? data.system_file.offset.y : 0,
+            "Mega Strip": !!(data.system_file && data.system_file.mega_strip),   // v1.15
+            "Sectors": (data.system_file && data.system_file.sectores) ? data.system_file.sectores : null,   // v1.15
+            "Salidas": (data.system_file && data.system_file.salidas) ? data.system_file.salidas : null       // v1.15
         };
+        // v1.15: todas las ANIM (A, B...) para colocar cada ANIM ZONE con la suya (anim_idx)
+        var animFootages = [];
+        var animPaths = fuentes.anim_zones || [];
+        for (var ap = 0; ap < animPaths.length; ap++) {
+            if (!animPaths[ap]) continue;
+            var af = (animPaths[ap] === fuentes.anim_zone && animFootage) ? animFootage : resolveAndImportAsset(animPaths[ap], fInput);
+            if (af) animFootages.push(af);
+        }
 
         // v20: edge case (Hoffenheim...): tramos explícitos del System File y zonas negras de brands
         var edge = {
             tramos: (data.system_file && data.system_file.tramos) ? data.system_file.tramos : null,
-            negras: data.zonas_negras || null
+            negras: data.zonas_negras || null,
+            logosEncima: !!(data.config && data.config.logo_under_encima),   // v23: "Logo under over Anim Zones"
+            animFootages: animFootages   // v1.15
         };
         generateAEComps(stadiumName, masterFolderName, data.zonas, fakeSpec, logoFootage, animFootage, bgFootage, cbFootage, sysBgComp, sysBgCompW, hTotal, masterDuration, masterFps, fOutput, fDropZones, edge);
         app.endUndoGroup();
@@ -1716,11 +1951,16 @@
         var negras = (edge && edge.negras && edge.negras.length) ? edge.negras : null;
         var zoneNames = {
             "ZONA_1": "01_Goal Line Left", "ZONA_2": "02_Touch Line Left",
-            "ZONA_3": "03_Centerboard", "ZONA_4": "04_Touch Line Right", "ZONA_5": "05_Goal Line Right"
+            "ZONA_3": "03_Centerboard", "ZONA_4": "04_Touch Line Right", "ZONA_5": "05_Goal Line Right",
+            // v1.15: SINGLE ROW (2 rows): zonas propias de la 2nd row
+            "FILA2_2": "06_2nd Row Touch Line Left", "FILA2_3": "07_2nd Row Center", "FILA2_4": "08_2nd Row Touch Line Right"
         };
 
         var createdZoneComps = {};
         var zoneKeys = ["ZONA_1", "ZONA_2", "ZONA_3", "ZONA_4", "ZONA_5"];
+        var compKeys = zoneKeys.concat(["FILA2_2", "FILA2_3", "FILA2_4"]);   // v1.15: comps de zona a crear
+        // v1.15: AMPLIFY / SINGLE ROW -> System Files 1st / 2nd row ya resueltos por Archie (system_file.salidas)
+        var salidas = (spec["Salidas"] && spec["Salidas"].length) ? spec["Salidas"] : null;
 
         // v22: en Logo Under los logos van DEBAJO de las ANIM ZONES
         var logosUnder = false;
@@ -1731,11 +1971,13 @@
             }
             if (logosUnder) break;
         }
+        // v23 (Archie v1.14): "Logo under over Anim Zones" -> los logos se quedan ENCIMA de las ANIM ZONES
+        if (edge && edge.logosEncima) logosUnder = false;
 
-        for (var z = 0; z < zoneKeys.length; z++) {
-            var zKey = zoneKeys[z];
+        for (var z = 0; z < compKeys.length; z++) {
+            var zKey = compKeys[z];
             var zData = zonas[zKey];
-            if (!zData) continue; 
+            if (!zData) continue;
             var zWidth = zData.width;
 
             if (zWidth === 0 && zKey !== "ZONA_3") continue;
@@ -1789,13 +2031,22 @@
                 // Si no hay archivo cargado para este tipo de elemento, saltar iteración
                 if (!footageToUse) continue;
 
+                // v1.15: ANIM A / B... (anim_idx) como en el render de Archie, si el JSON trae varias ANIM
+                if (elem.tipo === "anim_zone" && edge && edge.animFootages && edge.animFootages.length) {
+                    footageToUse = edge.animFootages[(elem.anim_idx || 0) % edge.animFootages.length] || footageToUse;
+                }
+
                 var layer = zComp.layers.add(footageToUse);
                 layer.property("Anchor Point").setValue([0, 0]);
                 var relX = elem.x_absoluta - (zData.x_inicio || 0);
-                layer.property("Position").setValue([relX, 0]);
+                // v1.15: caja vertical del elemento (AMPLIFY / SINGLE ROW: GL a 1 fila, TL a 1st + 2nd, 2nd row
+                // arriba). Sin "y" / "h" (estadios de una fila), todo el alto, como siempre.
+                var elemY = (typeof elem.y === "number") ? elem.y : 0;
+                var elemH = (typeof elem.h === "number" && elem.h > 0) ? elem.h : hTotal;
+                layer.property("Position").setValue([relX, elemY]);
 
                 var scaleX = (elem.width / footageToUse.width) * 100;
-                var scaleY = (hTotal / footageToUse.height) * 100;
+                var scaleY = (elemH / footageToUse.height) * 100;
                 layer.property("Scale").setValue([scaleX, scaleY]);
 
                 // Etiquetas de Color
@@ -1841,6 +2092,70 @@
             }
         }
 
+        // v1.15: AMPLIFY / SINGLE ROW -> MASTER_STRIP (W x H, todas las zonas en su sitio) y un OUTPUT por System File
+        // (OUTPUT_SYSTEM_CANVAS_1ST_ROW / _2ND_ROW) con los tramos que calcula Archie, igual que su render.
+        if (salidas) {
+            buildSalidasOutput(salidas);
+            return;
+        }
+
+        function buildSalidasOutput(lista) {
+            var masterW = 0, k;
+            for (k in zonas) {
+                if (zonas.hasOwnProperty(k) && zonas[k] && typeof zonas[k].x_inicio === "number")
+                    masterW = Math.max(masterW, zonas[k].x_inicio + (zonas[k].width || 0));
+            }
+            masterW = Math.max(1, Math.round(masterW));
+            var banda2 = null;   // franja de la 2nd row en el strip: ahí solo mandan las zonas FILA2_*
+            for (k = 0; k < lista.length; k++) if (lista[k].name === "2ND_ROW") banda2 = lista[k].banda;
+            var master = app.project.items.addComp("MASTER_STRIP", masterW, hTotal, 1.0, masterDuration, masterFps);
+            master.parentFolder = fOutput;
+            for (var ci = 0; ci < compKeys.length; ci++) {
+                var ck = compKeys[ci];
+                var cComp = createdZoneComps[ck];
+                if (!cComp || !zonas[ck] || !(zonas[ck].width > 0)) continue;
+                var cl = master.layers.add(cComp);
+                cl.property("Anchor Point").setValue([0, 0]);
+                cl.property("Position").setValue([zonas[ck].x_inicio || 0, 0]);
+                if (ck.indexOf("FILA2_") === 0 && banda2) {
+                    addMaskBox(cl, 0, banda2[0], zonas[ck].width, banda2[1]);   // solo su franja (encima de la 1st row)
+                }
+            }
+            var lastOut = null;
+            for (var si = 0; si < lista.length; si++) {
+                var sal = lista[si];
+                var outComp = app.project.items.addComp("OUTPUT_SYSTEM_CANVAS_" + sal.name, sal.width, sal.height, 1.0, masterDuration, masterFps);
+                outComp.parentFolder = fOutput;
+                var y0 = sal.banda[0], y1 = sal.banda[1];
+                for (var fi = 0; fi < sal.filas.length; fi++) {
+                    var f = sal.filas[fi];   // [x_ini, x_fin, x_lienzo, y_lienzo] del strip
+                    var tl = outComp.layers.add(master);
+                    tl.property("Anchor Point").setValue([0, 0]);
+                    tl.property("Position").setValue([f[2] - f[0], f[3] - y0]);
+                    addMaskBox(tl, f[0], y0, f[1], y1);
+                }
+                var bgS = outComp.layers.addSolid([0, 0, 0], "Background", sal.width, sal.height, 1.0, masterDuration);
+                bgS.moveToEnd();
+                bgS.locked = true;
+                if (sal.mask > 0) {
+                    var mS = outComp.layers.addSolid([0, 0, 0], "Right Margin Mask", sal.mask, sal.height, 1.0, masterDuration);
+                    mS.property("Position").setValue([sal.width - (sal.mask / 2), sal.height / 2]);
+                    mS.moveToBeginning();
+                    mS.locked = true;
+                }
+                lastOut = lastOut || outComp;
+            }
+            if (lastOut) lastOut.openInViewer();
+        }
+
+        function addMaskBox(layer, x1, y1, x2, y2) {
+            var m = layer.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+            var sh = new Shape();
+            sh.vertices = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]];
+            sh.closed = true;
+            m.property("ADBE Mask Shape").setValue(sh);
+        }
+
         // --- TILE STACKING OUTPUT ---
         var sysCanvasW = spec["Canvas Width"] || 3840;
         var sysCanvasH = spec["Canvas Height"] || 2160;
@@ -1850,6 +2165,16 @@
         
         var advance = sysCanvasW - rightMargin;
         if (advance <= 0) advance = sysCanvasW;
+        // v1.15: MEGA STRIP -> una sola fila, el strip tal cual (nunca se apila)
+        var stripW = spec["Width"] || 0;
+        for (var mk in zonas) {
+            if (zonas.hasOwnProperty(mk) && zonas[mk] && typeof zonas[mk].x_inicio === "number")
+                stripW = Math.max(stripW, zonas[mk].x_inicio + (zonas[mk].width || 0));
+        }
+        if (spec["Mega Strip"] || isMegaStrip(stripW, hTotal, sysCanvasW, sysCanvasH)) {
+            offsetX = Math.max(0, Math.min(offsetX, sysCanvasW - stripW));
+            advance = stripW + offsetX + 1;
+        }
 
         var sysCompName = "OUTPUT_SYSTEM_CANVAS";
         var sysComp = app.project.items.addComp(sysCompName, sysCanvasW, sysCanvasH, 1.0, masterDuration, masterFps);
@@ -1913,6 +2238,26 @@
             mskSolid.property("Position").setValue([sysCanvasW - (rightMargin / 2), sysCanvasH / 2]);
             mskSolid.moveToBeginning();
             mskSolid.locked = true;
+        }
+
+        // v1.15: MEGA STRIP por sectores -> una comp de salida por sector (el tramo del strip, sin el CB del medio)
+        var sectores = spec["Sectors"];
+        if (sectores && sectores.length) {
+            var lastSectorComp = null;
+            for (var si = 0; si < sectores.length; si++) {
+                var sec = sectores[si];
+                var secComp = app.project.items.addComp("OUTPUT_" + String(sec.name).toUpperCase().replace(/\s+/g, "_"),
+                                                         sec.w, sysCanvasH, 1.0, masterDuration, masterFps);
+                secComp.parentFolder = fOutput;
+                var secLayer = secComp.layers.add(sysComp);
+                secLayer.property("Anchor Point").setValue([0, 0]);
+                secLayer.property("Position").setValue([-(sec.x0 + offsetX), 0]);
+                lastSectorComp = secComp;
+            }
+            if (lastSectorComp) {
+                sysComp.openInViewer();
+                return;
+            }
         }
 
         sysComp.openInViewer();

@@ -1,28 +1,48 @@
 {
-  "firma": "bd74556e72ad0d8cc6088589932049d4ff9c0bd8",
+  "firma": "ac96025188b8b47751208b0ce7f43fb3b12b75d1",
   "pesos": {
     "hot_ok": 1000.0,
     "pegadas": -800.0,
     "anims": 100.0,
-    "fit": 45.0,
-    "exceso": -8.0,
-    "cerca": 30.0,
-    "sep": 0.0,
-    "stretch": -4.0,
+    "fit": 11.25,
+    "exceso": -2.0,
+    "cerca": 39.0,
+    "sep": -4.199999999999999,
+    "stretch": -1.0,
     "offset": -2.0,
     "plantilla": 120.0
   },
-  "informe": [
-    "Referencias: 9 · Archie reproduce 6/9 · pesos: hot_ok=1000.0, pegadas=-800.0, anims=100.0, fit=45.0, exceso=-8.0, cerca=30.0, sep=0.0, stretch=-4.0, offset=-2.0, plantilla=120.0",
-    "OK  Chelsea - UEFA Women - PLAY STATION.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
-    "DIF Club Brugge - Jan Breydel Stadium _UEFA_ - 12_MASTERCARD_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
-    "OK  Club Brugge - Jan Breydel Stadium _UEFA_ - 14_PLAY STATION_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
-    "OK  Lillestrom - UEL - UEFA - 12_MASTERCARD_LOGO.json: referencia {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
-    "OK  Paris FC - UEFA Women - 14_PLAY STATION_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
-    "OK  Real Madrid - UEFA Women - 12_MASTERCARD_LOGO.json: referencia {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
-    "OK  Real Madrid - UEFA Women - 14_PLAY STATION_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
-    "DIF St Gallen - PLAY STATION.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 1, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
-    "DIF TSG Hoffenheim - ABNB-LIGA-251201.json: referencia {'goal_L': 1, 'corner_L': 2, 'centro': 1, 'cerca_L': 1, 'sep': 1, 'anims': 6} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 3, 'cerca_L': 0, 'sep': 2, 'anims': 6}"
+  "escalas": [
+    0.15,
+    0.35,
+    0.05,
+    0.1,
+    0.5,
+    1.0,
+    0.3,
+    0.3
   ],
-  "fecha": "2026-11-17 12:10:04"
+  "informe": [
+    "Referencias: 15 (14 distintas) · Archie reproduce 10/14 · pesos: hot_ok=1000.0, pegadas=-800.0, anims=100.0, fit=11.2, exceso=-2.0, cerca=39.0, sep=-4.2, stretch=-1.0, offset=-2.0, plantilla=120.0",
+    "Escalas de similitud: por defecto 0.15, 0.35, 0.05, 0.1, 0.5, 1, 0.3, 0.3 (vecinos que aciertan la estructura: 5 -> 5 de 14)",
+    "DUP Paris FC - UEFA Women - 14_PLAY STATION_LOGO.json, Real Madrid - UEFA Women - 14_PLAY STATION_LOGO.json",
+    "CONTRADICCION (94%) Club Brugge - Jan Breydel Stadium _UEFA_ - 12_MASTERCARD_LOGO.json vs Galatasaray - RAMS Park (UEFA) - MAST-UEFA-260501_C2 CORRECT.json: goal_L 3/2, goal_R 3/2",
+    "Cobertura: ancho / CB / 1 fila / normal: 5; medio / CB / 1 fila / normal: 6; medio / CB / Amplify / Logo Under: 1; medio / CB / Amplify / normal: 1; medio / sin CB / 1 fila / normal: 2 · sin referencias: 19 tipos",
+    "OK  Chelsea - UEFA Women - JETX-UEFA-260501_C1 CORRECT.json: referencia {'goal_L': 2, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 2, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
+    "OK  Chelsea - UEFA Women - PLAY STATION.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
+    "DIF Club Brugge - Jan Breydel Stadium _UEFA_ - 12_MASTERCARD_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 2, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
+    "OK  Club Brugge - Jan Breydel Stadium _UEFA_ - 14_PLAY STATION_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
+    "OK  Galatasaray - RAMS Park (UEFA) - MAST-UEFA-260501_C2 CORRECT.json: referencia {'goal_L': 2, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 2, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
+    "OK  Lillestrom - UEL - UEFA - 12_MASTERCARD_LOGO.json: referencia {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
+    "OK  PSG - Parc des Prince (Amplify) - ABNB-LIGA-251201 CORRECT.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 10} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 10}",
+    "DIF PSG - Parc des Prince _Amplify_ - AUDI-MLSX-261001_LOGO UNDER_NATIONAL.json: referencia {'goal_L': 3, 'corner_L': 0, 'centro': 2, 'cerca_L': 3, 'sep': 1, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 3, 'centro': 6, 'cerca_L': 3, 'sep': 3, 'anims': 6}",
+    "OK  Paris FC - UEFA Women - 14_PLAY STATION_LOGO.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
+    "DIF Real Madrid - Santiago Bernabéu Stadium _UEFA_ - PEPS-UEFA-260401_C4_Lays_Bags_End_LOGO_FIXED.json: referencia {'goal_L': 3, 'corner_L': 3, 'centro': 2, 'cerca_L': 1, 'sep': 3, 'anims': 8} | Archie {'goal_L': 4, 'corner_L': 3, 'centro': 2, 'cerca_L': 1, 'sep': 3, 'anims': 8}",
+    "OK  Real Madrid - UEFA Women - 12_MASTERCARD_LOGO.json: referencia {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6} | Archie {'goal_L': 1, 'corner_L': 2, 'centro': 2, 'cerca_L': 1, 'sep': 2, 'anims': 6}",
+    "OK  St Gallen - PLAY STATION.json: referencia {'goal_L': 3, 'corner_L': 2, 'centro': 1, 'cerca_L': 1, 'sep': 2, 'anims': 8} | Archie {'goal_L': 3, 'corner_L': 2, 'centro': 1, 'cerca_L': 1, 'sep': 2, 'anims': 8}",
+    "OK  TSG Hoffenheim - ABNB-LIGA-251201.json: referencia {'goal_L': 1, 'corner_L': 2, 'centro': 1, 'cerca_L': 1, 'sep': 1, 'anims': 6} | Archie {'goal_L': 1, 'corner_L': 2, 'centro': 1, 'cerca_L': 1, 'sep': 1, 'anims': 6}",
+    "DIF UEFA-FDEX-260401_C2_Van_ANIM_ZONE_Real_Madrid_-_Santiago_Bernabéu_Stadium_(UEFA)_ARCHIEtoAE_01.json: referencia {'goal_L': 2, 'corner_L': 3, 'centro': 4, 'cerca_L': 2, 'sep': 3, 'anims': 6} | Archie {'goal_L': 3, 'corner_L': 3, 'centro': 2, 'cerca_L': 1, 'sep': 3, 'anims': 8}"
+  ],
+  "fecha": "2026-12-01 17:02:35",
+  "equipo": "DESKTOP-DUD0496"
 }

@@ -19,7 +19,8 @@ import time
 
 from motor_distribucion import calcular_layout_data
 from auto_solver import CONFIG_KEYS
-from amplify import geo_de_perfil  # v0.95
+from amplify import geo_de_perfil, salidas_ae  # v0.95 / v1.15
+from edge_cases import es_mega_strip, sectores_para  # v1.15: MEGA STRIP
 from nas_campaigns import safe_name, raices, ST_READY, ST_REVIEW
 from log_utils import debug, log_error
 
@@ -112,11 +113,22 @@ def construir_datos(perfil, files, config):
                              "offset_x": off_x, "offset_y": off_y}
     datos["system_file"] = {"width": sys_w, "height": sys_h, "offset": {"x": off_x, "y": off_y},
                             "mask": {"x": sys_w - sys_mask, "y": 0, "width": sys_mask, "height": sys_h}}
+    # v1.15: MEGA STRIP -> System File sin apilar (el strip tal cual, una sola fila)
+    if perfil.get("Mega Strip") or es_mega_strip(perfil["Width"], perfil["Height"], sys_w, sys_h):
+        datos["system_setup"]["mega_strip"] = True
+        datos["system_file"]["mega_strip"] = True
+        sectores = sectores_para(perfil.get("Sectors"), perfil["Width"], perfil["Height"], sys_w, sys_h)
+        if sectores:   # v1.15: un System File por sector
+            datos["system_setup"]["sectores"] = sectores
+            datos["system_file"]["sectores"] = sectores
     edge = perfil.get("Edge Case") or {}
     if edge.get("tramos"):
         datos["system_file"]["tramos"] = edge["tramos"]
     if edge.get("zonas_negras"):
         datos["zonas_negras"] = edge["zonas_negras"]
+    salidas = salidas_ae(datos, datos["system_setup"])   # v1.15: AMPLIFY, 1st / 2nd row para AE
+    if salidas:
+        datos["system_file"]["salidas"] = salidas
     return datos
 
 

@@ -246,6 +246,9 @@ class _Escena:
                     log_error(f"Error obteniendo duración de {p}: {e}")
         self.duracion = dur
         self.n_frames = int(dur * fps)
+        if datos.get("duracion_forzada"):   # v1.12 STRIPS: dura lo que manda el sheet (las ANIMs hacen loop)
+            self.duracion = float(datos["duracion_forzada"])
+            self.n_frames = max(1, int(round(self.duracion * fps)))
 
         self.layers = []          # (tipo, payload, (x, y)) ; tipo 'static' -> (img, mask) ; 'video' -> (key, slot)
         self._uses = {}           # key -> {"path", "alpha", "widths": [..]}
@@ -259,8 +262,8 @@ class _Escena:
             for zona in datos["zonas"].values():
                 for e in zona["elementos"]:
                     if e["tipo"] == "anim_zone" and anims:
-                        self._fuente(anims[e.get("anim_idx", 0) % len(anims)], e["x_absoluta"], max(1, e["width"]), frozen=False,
-                                     caja=caja(e, h))
+                        self._fuente(anims[e.get("anim_idx", 0) % len(anims)], e["x_absoluta"], max(1, e["width"]),
+                                     frozen=bool(e.get("frozen")), caja=caja(e, h))   # v1.12: FREEZE FRAME 0
 
         for zona in datos["zonas"].values():
             for e in zona["elementos"]:
@@ -275,7 +278,8 @@ class _Escena:
             for zona in datos["zonas"].values():
                 for e in zona["elementos"]:
                     if e["tipo"] == "static_logo":
-                        self._fuente(logo, e["x_absoluta"], max(1, e["width"]), frozen=e.get("logo_under_type") == "frozen",
+                        self._fuente(logo, e["x_absoluta"], max(1, e["width"]),
+                                     frozen=e.get("logo_under_type") == "frozen" or bool(e.get("frozen")),
                                      caja=caja(e, h))
         if logos_debajo:
             capas_anims()
@@ -326,6 +330,8 @@ class _Escena:
                     a0 = np.asarray(f0, dtype=np.float32)
                     moving = (np.mean(np.abs(a0 - np.asarray(fm, dtype=np.float32))) > 1.0 or
                               np.mean(np.abs(a0 - np.asarray(fe, dtype=np.float32))) > 1.0)
+                if moving and self.datos.get("bg_frozen"):   # v1.12 STRIPS: FREEZE FRAME 0 del BG
+                    moving = False
                 if moving:
                     debug(f"[Render rápido] Fondo animado ({os.path.basename(bg)}), tile {bw}px")
                     key = ("bg", bg, h) if por_alto else ("bg", bg)
@@ -466,15 +472,68 @@ def elegir_encoder():
     return _hw_cache["auto"]
 
 
+# v1.15: límites de tamaño de los encoders. libx264 no admite más de 16384 px por lado ("invalid width x height");
+# los H.264 por GPU (NVENC / QSV / AMF) no pasan de 4096. Un MEGA STRIP (p. ej. 24960x90) va en H.265 con libx265.
+H264_MAX_LADO = 16384
+H264_GPU_MAX_LADO = 4096
+HEVC_BSF_MAX_LADO = 16888
+BSF_HEVC_REC709 = ["-bsf:v", "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:"
+                             "video_full_range_flag=0"]
+
+
+def codecs_para(w, h):
+    """Encoders a probar por orden para un lienzo w x h. Con lienzos estándar (<= 4096) es lo de siempre:
+    GPU si la hay y libx264 de respaldo."""
+    lado = max(int(w), int(h))
+    if lado > H264_MAX_LADO:
+        return ["libx265"]
+    if lado > H264_GPU_MAX_LADO:
+        return ["libx264"]
+    codecs = [elegir_encoder()]
+    if codecs[0] != "libx264":
+        codecs.append("libx264")
+    return codecs
+
+
+def _args_x265(w, h, bitrate=SYSTEM_BITRATE, bufsize=SYSTEM_BUFSIZE):
+    """v1.15: H.265 CBR (mismos ajustes que strips_render: strict-cbr, VUI Rec.709 y tag hvc1)."""
+    pix_fmt = "yuv444p" if (w % 2 or h % 2) else "yuv420p"   # 4:2:0 necesita medidas pares
+    rate = ["-b:v", bitrate, "-minrate", bitrate, "-maxrate", bitrate, "-bufsize", bufsize]
+    # El bsf hevc_metadata no acepta más de 16888 px de ancho ("pic_width_in_luma_samples out of range"): ahí el
+    # VUI Rec.709 lo escribe libx265 con las -color_* (comprobado: hevc Main, yuv420p(tv, bt709)).
+    bsf = BSF_HEVC_REC709 if max(w, h) <= HEVC_BSF_MAX_LADO else []
+    return ["-c:v", "libx265", "-preset", "veryfast", *rate,
+            "-x265-params", f"strict-cbr=1:vbv-maxrate={bitrate[:-1]}:vbv-bufsize={bufsize[:-1]}:log-level=error",
+            "-vf", f"{VF_REC709},format={pix_fmt},{SETPARAMS_REC709}", *TAGS_REC709,
+            *bsf, "-tag:v", "hvc1", "-movflags", "+write_colr"]
+
+
 def _cmd_encoder(codec, w, h, fps, out, bitrate=SYSTEM_BITRATE, bufsize=SYSTEM_BUFSIZE, x264_preset=X264_PRESET):
     head = [FFMPEG_BINARY, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
             "-i", "-", "-an"]
+    if codec == "libx265":
+        return head + _args_x265(w, h, bitrate, bufsize) + [out]
     if codec == "libx264":
         enc = ["-c:v", "libx264", "-preset", x264_preset, "-b:v", bitrate, "-minrate", bitrate,
                "-maxrate", bitrate, "-bufsize", bufsize, "-pix_fmt", "yuv420p", *args_rec709("yuv420p")]
     else:
         enc = ["-c:v", codec, *_hw_args(codec, bitrate, bufsize)]
     return head + enc + [out]
+
+
+_CLAVES_ERROR = ("invalid", "out of range", "error", "not supported", "unsupported", "failed", "cannot", "unable")
+
+
+def primera_linea_error(texto, maximo=160):
+    """Primera línea con un error real de ffmpeg (sin las genéricas 'Error while opening encoder…'), recortada."""
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    if not lineas:
+        return "(ffmpeg no dio detalles)"
+    genericas = ("error while opening encoder", "error sending frames", "conversion failed", "nothing was written")
+    elegida = next((l for l in lineas if any(k in l.lower() for k in _CLAVES_ERROR)
+                    and not any(g in l.lower() for g in genericas)), None)
+    elegida = elegida or next((l for l in lineas if any(k in l.lower() for k in _CLAVES_ERROR)), lineas[-1])
+    return elegida if len(elegida) <= maximo else elegida[:maximo - 1] + "…"
 
 
 class _Encoder:
@@ -484,7 +543,8 @@ class _Encoder:
         self.q = queue.Queue(maxsize=4)
         self.error = None
         self._err = []
-        threading.Thread(target=lambda: self._err.append(self.proc.stderr.read()), daemon=True).start()
+        self._t_err = threading.Thread(target=lambda: self._err.append(self.proc.stderr.read()), daemon=True)
+        self._t_err.start()
         self.t = threading.Thread(target=self._run, daemon=True, name="encoder")
         self.t.start()
 
@@ -506,7 +566,17 @@ class _Encoder:
         self.q.put(buf)
 
     def stderr(self):
-        return (self._err[0] if self._err else b"").decode("utf8", "ignore")[-400:]
+        """v1.15: la PRIMERA línea útil del error de ffmpeg (p. ej. "[libx264 @ …] invalid width x height
+        (17856x144)"), no la cola cortada del stderr. El stderr completo va al log."""
+        try:
+            self.proc.wait(timeout=3)           # ffmpeg está saliendo: que termine de escribir el stderr
+            self._t_err.join(timeout=2)
+        except Exception:
+            pass
+        texto = (self._err[0] if self._err else b"").decode("utf8", "ignore").strip()
+        if texto:
+            log_error(f"[Render rápido] stderr de ffmpeg: {texto[-4000:]}")
+        return primera_linea_error(texto)
 
     def finish(self):
         self.q.put(None)
@@ -528,9 +598,7 @@ class _Encoder:
 
 # ---------------------------------------------------------------- Render
 def _render(escena, out, w, h, make_frame, progress_callback, cancel_check, **enc_kw):
-    codecs = [elegir_encoder()]
-    if codecs[0] != "libx264":
-        codecs.append("libx264")
+    codecs = codecs_para(w, h)   # v1.15: lienzos > 4096 sin GPU H.264; > 16384 (MEGA STRIP) en H.265 libx265
     n = escena.n_frames
     frames = escena.frames()
     for intento, codec in enumerate(codecs):
@@ -589,7 +657,8 @@ def renderizar_system_file(json_path, output_filename, progress_callback=None, c
         sys_data = datos.get("system_setup", {})
         sys_in = {"canvas_width": sys_data.get("canvas_width", 3840), "canvas_height": sys_data.get("canvas_height", 2160),
                   "canvas_mask": sys_data.get("canvas_mask", 96), "offset_x": sys_data.get("offset_x", 0),
-                  "offset_y": sys_data.get("offset_y", 0)}
+                  "offset_y": sys_data.get("offset_y", 0),
+                  "mega_strip": bool(sys_data.get("mega_strip"))}   # v1.15
         # v0.95: AMPLIFY -> 1st row (abajo, todo el perímetro) / 2nd row (arriba, solo el TL, canvas de la fila "- 2nd")
         filas, (src_y_start, src_y_end), sys_fila = filas_sistema(datos, row_target, w_total, h_total, sys_in)
         sys_w, sys_h = sys_fila["canvas_width"], sys_fila["canvas_height"]

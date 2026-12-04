@@ -1655,6 +1655,11 @@ def calcular_layout_data(
     w_total, h_total, goal_line, cb_width, margin, archivos_cargados, config
 ):
   """v1.03: cálculo de siempre + Touchline equidistante (todos los huecos iguales, bordes incluidos)."""
+  # v1.13: NO LOGOS BETWEEN ANIM ZONES -> ANIM ZONES seguidas por todo el perímetro (ver mega_zona.py)
+  if config.get("no_logos_entre_anims"):
+    import mega_zona
+    return mega_zona.calcular(calcular_layout_data, w_total, h_total, goal_line, cb_width, margin,
+                              archivos_cargados, config)
   datos = _calcular_layout(w_total, h_total, goal_line, cb_width, margin, archivos_cargados, config)
   try:
     _tl_equidistante(datos, config, margin)

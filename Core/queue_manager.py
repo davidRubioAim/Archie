@@ -8,7 +8,12 @@ import customtkinter as ctk
 from moviepy import VideoFileClip
 from renderizador import renderizar_megastrip, renderizar_system_file
 from render_rapido import renderizar_preview_3d  # v0.58: vídeo de previsualización 3D de cada campaña
+from strips_render import renderizar_strip  # v1.12: modo STRIPS
 from log_utils import debug, log_error
+from edge_cases import es_mega_strip, salidas_system  # v1.15: MEGA STRIP
+
+# Etiqueta de la cola para cada System File (v1.15: + sectores del MEGA STRIP)
+ETIQUETAS_SYS = {"1ST_ROW": "SYS-1ST", "2ND_ROW": "SYS-2ND", "SECTOR_LEFT": "SYS-SL", "SECTOR_RIGHT": "SYS-SR"}
 
 class QueueManager:
     def __init__(self, app):
@@ -17,6 +22,27 @@ class QueueManager:
         self.is_rendering = False
         self.cancel_render_flag = False
         self.cancel_queue_flag = False   # v0.38: Cancel del render en lote (cola)
+
+    def _system_setup_ui(self):
+        """System File con los valores del panel. v1.15: mega_strip si el lienzo es el perímetro en una línea."""
+        inp = self.app.inputs
+        setup = {
+            "canvas_width": int(inp["Canvas Width"].get() or 3840),
+            "canvas_height": int(inp["Canvas Height"].get() or 2160),
+            "canvas_mask": int(inp["Canvas Mask"].get() or 96),
+            "offset_x": int(inp["Offset X"].get() or 0),
+            "offset_y": int(inp["Offset Y"].get() or 0),
+        }
+        try:
+            w_total, h_total = int(inp["Width"].get() or 0), int(inp["Height"].get() or 0)
+        except (TypeError, ValueError):
+            w_total = h_total = 0
+        if es_mega_strip(w_total, h_total, setup["canvas_width"], setup["canvas_height"]):
+            setup["mega_strip"] = True
+            sectores = self.app._sectores_estadio(w_total, h_total, setup["canvas_width"], setup["canvas_height"])
+            if sectores:   # v1.15: un System File por sector
+                setup["sectores"] = sectores
+        return setup
 
     def generate_safe_filename(self, base, preset, rtype, ext, out_dir):
         preset_clean = preset.replace(" ", "_")
@@ -57,19 +83,14 @@ class QueueManager:
         preset = batch_preset if batch_preset else self.app.stadium_selector_global.get()
         
         if render_type == "SYSTEM" and not batch_data:
-            data["system_setup"] = {
-                "canvas_width": int(self.app.inputs["Canvas Width"].get() or 3840), 
-                "canvas_height": int(self.app.inputs["Canvas Height"].get() or 2160), 
-                "canvas_mask": int(self.app.inputs["Canvas Mask"].get() or 96), 
-                "offset_x": int(self.app.inputs["Offset X"].get() or 0), 
-                "offset_y": int(self.app.inputs["Offset Y"].get() or 0)
-            }
+            data["system_setup"] = self._system_setup_ui()   # v1.15: incluye mega_strip
         
-        is_amplify = data.get("config", {}).get("amplify", False)
+        # v1.15: un trabajo por System File: AMPLIFY (1st / 2nd row) o MEGA STRIP por sectores (SECTOR LEFT / RIGHT)
+        salidas = salidas_system(data) if render_type == "SYSTEM" else [("SYS", None)]
         
-        if render_type == "SYSTEM" and is_amplify:
-            rows = [("1ST_ROW", "SYS-1ST"), ("2ND_ROW", "SYS-2ND")]
-            for row_target, label in rows:
+        if len(salidas) > 1:
+            for _sufijo, row_target in salidas:
+                label = ETIQUETAS_SYS.get(row_target, "SYS")
                 safe_filename = self.generate_safe_filename(base_name, f"{preset}_{row_target}", render_type, ext, out_dir)
                 job_data = json.loads(json.dumps(data))
                 job_data["row_target"] = row_target
@@ -96,7 +117,10 @@ class QueueManager:
         json_path: JSON ya escrito que lee el render (no se reescribe ni se crea otro junto al vídeo).
         job_type: "SYSTEM" o "PREVIEW3D"."""
         ext = os.path.splitext(filename)[1] or ".mp4"
-        label = {"1ST_ROW": "SYS-1ST", "2ND_ROW": "SYS-2ND"}.get(row_target, job_type) if job_type == "SYSTEM" else "3D PREV"
+        if job_type == "SYSTEM":
+            label = ETIQUETAS_SYS.get(row_target, job_type)
+        else:
+            label = "STRIP" if job_type == "STRIP" else "3D PREV"   # v1.12
         job = {"id": str(uuid.uuid4()), "type": label, "kind": job_type, "data": data, "out_dir": out_dir,
                "ext": ext, "status": "Pending", "info": info, "json_path": json_path, "row_target": row_target}
         self.build_queue_ui_item(job, filename)
@@ -106,6 +130,8 @@ class QueueManager:
 
     def build_queue_ui_item(self, job, initial_filename):
         color = self.app.c_magenta if "SYS" in job["type"] or job["type"] == "SYSTEM" else "#3498DB"
+        if job["type"] == "STRIP":
+            color = "#27AE60"   # v1.12
         
         frame = ctk.CTkFrame(self.app.queue_scroll, fg_color=self.app.c_light_grey, corner_radius=5)
         frame.pack(fill="x", pady=2, padx=5)
@@ -124,6 +150,11 @@ class QueueManager:
         
         lbl_dir = ctk.CTkLabel(info_frame, text=f".../{os.path.basename(job['out_dir'])}", text_color=self.app.c_text_muted, width=120, anchor="w")
         lbl_dir.pack(side="left", padx=5)
+        # v1.15: strips H.264 demasiado anchos -> se codifican en H.265 (visible en la fila de la cola)
+        nota = ((job.get("data") or {}).get("strip") or {}).get("nota_codec") if isinstance(job.get("data"), dict) else ""
+        if nota:
+            ctk.CTkLabel(info_frame, text=nota, text_color="#B8860B", font=ctk.CTkFont(size=11, weight="bold"),
+                         anchor="w").pack(side="left", padx=5)
         
         lbl_status = ctk.CTkLabel(frame, text="Pending", width=100, text_color=self.app.c_text_dark)
         lbl_status.pack(side="left", padx=10)
@@ -200,7 +231,10 @@ class QueueManager:
                     json_path = out_path.replace(job["ext"], ".json")
                     with open(json_path, 'w', encoding='utf-8') as f: json.dump(job["data"], f, indent=4, ensure_ascii=False)
                 
-                if job.get("kind") == "PREVIEW3D":
+                if job.get("kind") == "STRIP":   # v1.12: modo STRIPS
+                    renderizar_strip(json_path, out_path, progress_callback=update_progress,
+                                     cancel_check=lambda: self.cancel_queue_flag)
+                elif job.get("kind") == "PREVIEW3D":
                     renderizar_preview_3d(json_path, out_path, progress_callback=update_progress,
                                           cancel_check=lambda: self.cancel_queue_flag)
                 elif job["type"] in ["MEGASTRIP", "AE_EXPORT", "ARCHIEtoAE"]: 
@@ -334,13 +368,7 @@ class QueueManager:
             data["estadio_preview"] = preset          # v0.88: plate a medida del estadio (Assets/plates)
         
         if render_type == "SYSTEM":
-            data["system_setup"] = {
-                "canvas_width": int(self.app.inputs["Canvas Width"].get() or 3840), 
-                "canvas_height": int(self.app.inputs["Canvas Height"].get() or 2160), 
-                "canvas_mask": int(self.app.inputs["Canvas Mask"].get() or 96), 
-                "offset_x": int(self.app.inputs["Offset X"].get() or 0), 
-                "offset_y": int(self.app.inputs["Offset Y"].get() or 0)
-            }
+            data["system_setup"] = self._system_setup_ui()   # v1.15: incluye mega_strip
         with open(json_path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=4, ensure_ascii=False)
         
         threading.Thread(target=self.direct_render_worker, args=(render_type, json_path, out_path), daemon=True).start()
@@ -372,7 +400,20 @@ class QueueManager:
             elif render_type == "MEGASTRIP": 
                 renderizar_megastrip(json_path, out_path, progress_callback=update_progress, cancel_check=lambda: self.cancel_render_flag)
             else: 
-                renderizar_system_file(json_path, out_path, progress_callback=update_progress, cancel_check=lambda: self.cancel_render_flag, row_target="1ST_ROW")
+                with open(json_path, "r", encoding="utf-8") as f:
+                    datos_json = json.load(f)
+                salidas = salidas_system(datos_json)
+                if len(salidas) > 1:
+                    # v1.15: varios System Files -> un archivo por cada uno, con el mismo sufijo que la cola:
+                    # AMPLIFY (_1ST_ROW / _2ND_ROW; antes solo salía la 1st row) o sectores (_SECTOR_LEFT / _RIGHT)
+                    raiz, ext = os.path.splitext(out_path)
+                    n = len(salidas)
+                    for i, (_sufijo, row) in enumerate(salidas):
+                        renderizar_system_file(json_path, f"{raiz}_{row}{ext}",
+                                               progress_callback=lambda pct, i=i: update_progress((i + pct) / n),
+                                               cancel_check=lambda: self.cancel_render_flag, row_target=row)
+                else:
+                    renderizar_system_file(json_path, out_path, progress_callback=update_progress, cancel_check=lambda: self.cancel_render_flag, row_target="1ST_ROW")
             self.app.after(0, self.finish_direct_render_success)
         except Exception as e:
             if "RENDER_CANCELLED" in str(e): self.app.after(0, self.finish_direct_render_cancelled)

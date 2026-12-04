@@ -23,6 +23,7 @@ from manual_layout import ManualLayout
 from motor_distribucion import calcular_layout_data
 from nas_campaigns import safe_name
 import campaign_batch as cb
+from strips_json import es_doc_strips  # v1.15
 
 MARGIN_MAX = 600          # búsqueda del margin en JSON antiguos (rango del slider)
 MARGIN_TIMEOUT_S = 4.0
@@ -155,6 +156,8 @@ class JsonImportMixin:
                 filetypes=[("Archie JSON", "*.json"), ("All files", "*.*")])
         if not path:
             return
+        if self._importar_si_strips(path):   # v1.15: JSON del modo STRIPS -> modo STRIPS
+            return
         try:
             doc = leer_json(path)
         except Exception as e:
@@ -167,6 +170,32 @@ class JsonImportMixin:
             traceback.print_exc()
             log_error(f"Import JSON {path}: {e}")
             messagebox.showerror("Import JSON", f"Could not import {os.path.basename(path)}:\n\n{e}", parent=self)
+
+    def _importar_si_strips(self, path):
+        """v1.15: un JSON exportado en modo STRIPS se abre en modo STRIPS (cambia de modo si hace falta).
+        -> True si lo era (importado o con el error ya enseñado)."""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                doc = json.load(f)
+        except Exception:
+            return False   # leer_json dará el error de siempre
+        if not es_doc_strips(doc):
+            return False
+        from strips_panel import MODO_STRIPS
+        if not getattr(self, "modo_strips", False):
+            self.mode_var.set(MODO_STRIPS)
+            self.on_mode_change(MODO_STRIPS)
+            if not getattr(self, "modo_strips", False):   # p. ej. con el Auto-Solver trabajando
+                messagebox.showinfo("Import JSON", "This JSON is from STRIPS mode: switch to Strips and import it "
+                                                   "again.", parent=self)
+                return True
+        try:
+            self.strips.importar_doc(doc, path)
+        except Exception as e:
+            traceback.print_exc()
+            log_error(f"Import JSON (STRIPS) {path}: {e}")
+            messagebox.showerror("Import JSON", f"Could not import {os.path.basename(path)}:\n\n{e}", parent=self)
+        return True
 
     def _importar_doc(self, doc, path):
         nombre = os.path.basename(path)
@@ -318,6 +347,10 @@ class JsonImportMixin:
         self.current_under_hotspots = bool(cfg.get("under_hotspots", False))
         self.current_even_spacing = bool(cfg.get("even_spacing", False))
         self.arch_overrides = dict(cfg.get("overrides") or {})   # v1.08: excepciones de arquitectura
+        if hasattr(self, "no_logos_entre_anims_var"):   # v1.13
+            self.no_logos_entre_anims_var.set(bool(cfg.get("no_logos_entre_anims", False)))
+        if hasattr(self, "logo_under_encima_var"):   # v1.14
+            self.logo_under_encima_var.set(bool(cfg.get("logo_under_encima", False)))
         self.architecture_created = True
         self.arch_stadium = self.stadium_selector_global.get()
         self.arch_key = self.solver_key = self._arch_key()   # JSON aprobado = arquitectura aprobada

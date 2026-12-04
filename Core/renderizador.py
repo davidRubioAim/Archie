@@ -10,6 +10,7 @@ from log_utils import debug, log_error
 from edge_cases import edge_de, filas_system, logos_bajo_anims
 from amplify import caja, rects_sin_led, filas_sistema, bandas_fondo, mosaico  # v0.95: AMPLIFY / v0.96: fondo por fila
 from render_rapido import args_rec709, fps_de  # v0.55: color Rec.709 · v0.57: fps del perfil del estadio
+from render_rapido import H264_MAX_LADO, _args_x265  # v1.15: MEGA STRIP en H.265
 
 class UILogger(ProgressBarLogger):
     def __init__(self, ui_callback, cancel_check=None):
@@ -125,12 +126,35 @@ def obtener_clip_fondo_inteligente(bg_path, w_total, h_total, duracion_objetivo)
         log_error(f"Error generando fondo, aplicando negro: {e}")
         return ColorClip(size=(w_total, h_total), color=(0,0,0), duration=duracion_objetivo)
 
+def _despremultiplicar_clip(clip, ruta):
+    """v1.14: MoviePy compone el alfa como recto. Si el ELEMENT está premultiplicado (ProRes 4444 de AE) el color se
+    divide por el alfa, como en render_rapido / FRAME_CACHE; si no, los bordes con feather / blur salen oscuros."""
+    try:
+        from alpha_utils import es_premultiplicado
+        mask = clip.mask
+        if mask is None or not es_premultiplicado(ruta):
+            return clip
+    except Exception as e:
+        log_error(f"No se pudo comprobar el alfa de '{os.path.basename(ruta)}': {e}")
+        return clip
+
+    def recto(get_frame, t):
+        rgb = get_frame(t)
+        a = np.asarray(mask.get_frame(t), dtype=np.float32)[..., None]
+        semi = (a > 0) & (a < 1)
+        if not semi.any():
+            return rgb
+        out = np.where(semi, np.minimum(255.0, rgb.astype(np.float32) / np.maximum(a, 1e-6) + 0.5), rgb)
+        return out.astype(np.uint8)
+    return clip.transform(recto)
+
+
 def obtener_clip_fuente(ruta, h_total, duracion=None):
     if not ruta: return None
     debug(f"Cargando clip para render: {ruta}")
     try:
         if es_video(ruta):
-            clip = VideoFileClip(ruta, has_mask=True).resized(height=h_total)
+            clip = _despremultiplicar_clip(VideoFileClip(ruta, has_mask=True), ruta).resized(height=h_total)
             if duracion:
                 if clip.duration < duracion:
                     repeticiones = int(math.ceil(duracion / clip.duration))
@@ -279,7 +303,8 @@ def renderizar_system_file_moviepy(json_path, output_filename="resultado_system.
     sys_data = datos.get("system_setup", {})
     sys_in = {"canvas_width": sys_data.get("canvas_width", 3840), "canvas_height": sys_data.get("canvas_height", 2160),
               "canvas_mask": sys_data.get("canvas_mask", 96), "offset_x": sys_data.get("offset_x", 0),
-              "offset_y": sys_data.get("offset_y", 0)}
+              "offset_y": sys_data.get("offset_y", 0),
+              "mega_strip": bool(sys_data.get("mega_strip"))}   # v1.15
     # v0.52: filas estándar o tramos explícitos del edge case
     # v0.95: AMPLIFY -> 1st row / 2nd row (ver amplify.filas_sistema)
     filas, (src_y_start, src_y_end), sys_fila = filas_sistema(datos, row_target, w_total, h_total, sys_in)
@@ -314,10 +339,18 @@ def renderizar_system_file_moviepy(json_path, output_filename="resultado_system.
     logger = UILogger(progress_callback, cancel_check) if progress_callback else "bar"
 
     debug(f"Iniciando MoviePy write_videofile (SYSTEM - {row_target or 'FULL'})...")
-    system_clip_final.write_videofile(
-        output_filename, fps=fps_de(datos), codec="libx264", bitrate="15000k", audio=False, 
-        ffmpeg_params=["-minrate", "15000k", "-maxrate", "15000k", "-bufsize", "30000k", "-pix_fmt", "yuv420p", *args_rec709()], logger=logger
-    )
+    if max(sys_w, sys_h) > H264_MAX_LADO:
+        # v1.15: MEGA STRIP (p. ej. 24960x90): libx264 no admite más de 16384 px -> H.265 CBR con libx265
+        args = _args_x265(sys_w, sys_h)
+        system_clip_final.write_videofile(
+            output_filename, fps=fps_de(datos), codec="libx265", bitrate="15000k", audio=False,
+            ffmpeg_params=args[args.index("-minrate"):], logger=logger
+        )
+    else:
+        system_clip_final.write_videofile(
+            output_filename, fps=fps_de(datos), codec="libx264", bitrate="15000k", audio=False, 
+            ffmpeg_params=["-minrate", "15000k", "-maxrate", "15000k", "-bufsize", "30000k", "-pix_fmt", "yuv420p", *args_rec709()], logger=logger
+        )
     
     system_clip_final.close()
     mega_strip_clip.close()

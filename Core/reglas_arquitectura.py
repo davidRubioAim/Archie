@@ -53,6 +53,12 @@ REGLAS = [
     ("AMPLIFY_PROFILE",
      "`amplify` comes from the stadium profile and must never be changed by the chat.",
      None),
+    ("NO_LOGOS_BETWEEN_ANIM_ZONES",
+     "STANDARD mode follows all the rules above. `no_logos_entre_anims`: true (checkbox NO LOGOS BETWEEN ANIM ZONES) "
+     "is a supported per-campaign mode for brands that want no logos between Anim Zones: hotspots are ignored and "
+     "Anim Zones run uninterrupted along the whole perimeter. When the user asks to remove the logos between Anim "
+     "Zones, set it (do not lower qty_tl), without requires_confirmation.",
+     None),
     ("SYMMETRY",
      "Goal Line Right (Z5) is always the mirror of Goal Line Left (Z1). Asymmetric goal layouts break the rule.",
      None),
@@ -152,7 +158,8 @@ def aviso_del_llm(datos_ia):
 LOCKABLES = ("qty_goal", "qty_gl_under", "qty_tl_under")
 CLAVES_PARAMETRO = ("qty_goal", "qty_corner", "qty_cb", "qty_tl", "margin", "margin_tl", "stretch_limit",
                     "squash_logos", "stretch_fit_per", "gl_offset", "corner_logo", "logo_under", "qty_gl_under",
-                    "qty_tl_under", "show_cb", "amplify", "invert_order", "max_anim_gl", "max_anim_tl")
+                    "qty_tl_under", "show_cb", "amplify", "invert_order", "max_anim_gl", "max_anim_tl",
+                    "no_logos_entre_anims")   # v1.13
 
 
 def fusionar_overrides(actual, nuevos=None, pedidas=()):

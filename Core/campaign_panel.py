@@ -31,11 +31,13 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import campaign_batch as cb
+import popup_pos as pp  # v1.15: diálogos en el monitor de ARCHIE
 from campaign_loader import load_campaigns, normalizar_codigo, codigo_valido
 from nas_campaigns import NasIndex, mensaje, ST_READY, REQUIRED
 from elements_variants import inspeccionar_variantes, ST_FOUND
 from auto_solver import config_campana, CONFIG_KEYS
 from log_utils import debug, log_error
+from edge_cases import salidas_system  # v1.15: System Files de un trabajo (AMPLIFY / sectores)
 
 # v0.94: botón de estado (columna Status) -> (texto, color)
 FALTAN = (cb.S_NO_NAS, cb.S_MISSING, cb.S_INCOMPLETE)
@@ -514,6 +516,12 @@ class CampaignPanel:
         stadium = stadium or self.stadium()
         return self.states.setdefault(stadium, {}).setdefault(code, cb.CampaignState(code))
 
+    def _no_logos_entre_anims_de(self, code):
+        """v1.13: True si la campaña está en NO LOGOS BETWEEN ANIM ZONES en algún estadio de la sesión (lo pide la marca para la
+        campaña, no el estadio)."""
+        return any(((s.get(code).config if s.get(code) else None) or {}).get("no_logos_entre_anims")
+                   for s in self.states.values())
+
     def estado(self, code):
         return cb.estado(self._state(code), self.elements.get(code))
 
@@ -841,11 +849,23 @@ class CampaignPanel:
         self.loading = True
         app.cargar_archivos_campana(st.files)
         app.output_filename_var.set(code)
+        if getattr(app, "modo_strips", False):
+            # v1.12: modo STRIPS: sin arquitectura de System File; los ELEMENTS van al trabajo activo
+            self.loading = False
+            st.files = copy.deepcopy(app.archivos_cargados)
+            app.strips.campana_cargada(code)
+            self._pintar_fila(code)
+            self._actualizar_info()
+            return
         if st.config:
             app.aplicar_config_campana(st.config)
             app.after(LOAD_SETTLE_MS, lambda c=code: self._fin_carga(c))
         else:
             app.preparar_campana_nueva()
+            if self._no_logos_entre_anims_de(code):
+                # v1.13: la campaña ya está en NO LOGOS BETWEEN ANIM ZONES en otro estadio: se mantiene
+                app.no_logos_entre_anims_var.set(True)
+                app.toggle_logo_under_mode()
             app.auto_create_architecture()   # al terminar llama a on_solver_done
         self._actualizar_info()   # v0.94: "Check files" se explica aquí, sin ventana
 
@@ -1027,7 +1047,10 @@ class CampaignPanel:
             st = self._state(code, stadium)
             try:
                 if st.config is None:
-                    st.config, st.solver_msg = config_campana(perfil, stadium, st.files, defaults)
+                    st.config, st.solver_msg = config_campana(perfil, stadium, st.files, dict(
+                        defaults, no_logos_entre_anims=self._no_logos_entre_anims_de(code),   # v1.13
+                        logo_under_encima=any(((s.get(code).config if s.get(code) else None) or {}).get("logo_under_encima")
+                                              for s in self.states.values())))   # v1.14
                 doc = self._documento(code, stadium)
                 carpeta = os.path.join(out_root, cb.safe_name(stadium), code)
                 os.makedirs(carpeta, exist_ok=True)
@@ -1049,13 +1072,10 @@ class CampaignPanel:
         for code, doc, carpeta, json_path in trabajos:
             dur = ""
             info = f"{doc.get('fps', 25)} FPS"
-            if doc.get("config", {}).get("amplify"):
-                for row in ("1ST_ROW", "2ND_ROW"):
-                    qm.add_job("SYSTEM", doc, carpeta, cb.nombre_salida(code, stadium, f"SYS_{row}", ".mp4"),
-                               info=info, json_path=json_path, row_target=row)
-            else:
-                qm.add_job("SYSTEM", doc, carpeta, cb.nombre_salida(code, stadium, "SYS", ".mp4"),
-                           info=info, json_path=json_path)
+            # v1.15: AMPLIFY (SYS_1ST_ROW / SYS_2ND_ROW), MEGA STRIP por sectores (SYS_SECTOR_LEFT / RIGHT) o SYS
+            for sufijo, row in salidas_system(doc):
+                qm.add_job("SYSTEM", doc, carpeta, cb.nombre_salida(code, stadium, sufijo, ".mp4"),
+                           info=info, json_path=json_path, row_target=row)
             qm.add_job("PREVIEW3D", doc, carpeta, cb.nombre_salida(code, stadium, "3D_PREVIEW", ".mp4"),
                        info="25 FPS", json_path=json_path)
             self._pintar_fila(code)
@@ -1123,10 +1143,7 @@ class CampaignPanel:
         if path and os.path.isdir(path):
             ctk.CTkButton(bar, text="Open folder", width=100, fg_color="#2b2b2b", hover_color="#404040",
                           command=lambda: self._abrir_carpeta(path)).pack(side="right")
-        win.update_idletasks()
-        x = app.winfo_rootx() + (app.winfo_width() - win.winfo_reqwidth()) // 2
-        y = app.winfo_rooty() + (app.winfo_height() - win.winfo_reqheight()) // 3
-        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        pp.centrar_sobre(win, app)   # v1.15: en el monitor de ARCHIE (antes max(0, …) lo mandaba al principal)
         win.after(100, win.lift)
         win.after(150, win.focus_force)
 

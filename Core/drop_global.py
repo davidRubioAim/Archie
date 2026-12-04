@@ -37,9 +37,14 @@ class GlobalDropMixin:
         return len(paths) != 1 or paths[0].lower().endswith(".json") or os.path.isdir(paths[0])
 
     def on_drop_global(self, event):
+        paths = self._dnd_paths(event)
+        # v1.15: un JSON del modo STRIPS trae su estadio: se abre aunque aún no se haya elegido ninguno
+        jsons = [p for p in paths if p and p.lower().endswith(".json")]
+        if jsons and self._importar_si_strips(jsons[0]):
+            return getattr(event, "action", None)
         if not self.estadio_listo():   # v1.11: primero el estadio
             return getattr(event, "action", None)
-        self._soltar_archivos(self._dnd_paths(event))
+        self._soltar_archivos(paths)
         return getattr(event, "action", None)
 
     def _modo_files(self):
@@ -61,6 +66,12 @@ class GlobalDropMixin:
         if not paths:
             return
         jsons = [p for p in paths if p.lower().endswith(".json")]
+        if jsons and self._importar_si_strips(jsons[0]):   # v1.15: JSON del modo STRIPS (cambia a STRIPS)
+            return
+        if jsons and getattr(self, "modo_strips", False):   # v1.12: los JSON de arquitectura son de System Files
+            messagebox.showinfo("Strips", "Architecture JSON files can only be imported in System Files mode.",
+                                parent=self)
+            return
         if jsons:
             if len(jsons) > 1 or len(jsons) != len(paths):
                 self.append_chat("Archie", f"📂 Several files dropped: importing only {os.path.basename(jsons[0])}.")

@@ -401,15 +401,27 @@ def filas_sistema(datos, row_target, w_total, h_total, sys):
       2ND_ROW: la franja de arriba (alto h2), solo el tramo con 2nd row, con el canvas de la fila "- 2nd"
                de la hoja (Canvas Width/Height/Mask, Offset X/Y); lo que no traiga, el de la 1st row.
     Sin amplify o sin fila: el strip entero, como siempre."""
-    from edge_cases import filas_system, edge_de
+    from edge_cases import filas_system, edge_de, es_mega_strip, sector_de
+    # v1.15: MEGA STRIP por sectores (CSKA / Pafos): el System File de un sector es su tramo del strip tal cual,
+    # en un lienzo de su ancho x Canvas Height, sin apilar, sin offsets ni máscara
+    sector = sector_de(datos, row_target)
+    if sector:
+        x0, w = int(sector["x0"]), int(sector["w"])
+        sys_s = dict(sys, canvas_width=w, canvas_mask=0, offset_x=0, offset_y=0)
+        sys_s["canvas_height"] = int(sys.get("canvas_height") or h_total)
+        return [(x0, min(w_total, x0 + w), 0, 0)], (0, h_total), sys_s
     geo = geo_de_datos(datos)
     if not geo or row_target not in (ROW1, ROW2):
+        # v1.15: MEGA STRIP -> el strip tal cual en una sola fila (flag del JSON o deducido del lienzo)
+        mega = bool(sys.get("mega_strip")) or es_mega_strip(w_total, h_total, sys["canvas_width"],
+                                                             sys["canvas_height"])
         filas = filas_system(w_total, h_total, sys["canvas_width"], sys["canvas_mask"],
-                             sys["offset_x"], sys["offset_y"], edge_de(datos))
+                             sys["offset_x"], sys["offset_y"], edge_de(datos), mega=mega)
         return filas, (0, h_total), sys
     if row_target == ROW1:
+        mega = es_mega_strip(w_total, geo["h1"], sys["canvas_width"], sys["canvas_height"])   # v1.15
         filas = filas_system(w_total, geo["h1"], sys["canvas_width"], sys["canvas_mask"],
-                             sys["offset_x"], sys["offset_y"], edge_de(datos))
+                             sys["offset_x"], sys["offset_y"], edge_de(datos), mega=mega)
         return filas, (geo["h2"], geo["H"]), sys
     sys2 = dict(sys)
     sys2.update({k: v for k, v in (geo.get("row2") or {}).items() if k in sys2})
@@ -418,3 +430,26 @@ def filas_sistema(datos, row_target, w_total, h_total, sys):
              filas_system(geo["tl2_e"] - s, geo["h2"], sys2["canvas_width"], sys2["canvas_mask"],
                           sys2["offset_x"], sys2["offset_y"], None)]
     return filas, (0, geo["h2"]), sys2
+
+
+def salidas_ae(datos, sys):
+    """v1.15: System Files de un estadio de 2 rows, ya resueltos para After Effects (que no sabe de AMPLIFY):
+    [{"name": "1ST_ROW", "suffix": "SYS_1ST_ROW", "width", "height", "mask", "banda": [y0, y1],
+      "filas": [[x_ini, x_fin, x_lienzo, y_lienzo], ...]}, ... 2ND_ROW]. Mismo reparto que el render
+    (filas_sistema), recortado al lienzo. None si el estadio no es de 2 rows."""
+    if not geo_de_datos(datos):
+        return None
+    dims = datos.get("dimensiones_globales") or {}
+    w_total, h_total = int(dims.get("width", 0)), int(dims.get("height", 0))
+    out = []
+    for row in (ROW1, ROW2):
+        filas, (y0, y1), s = filas_sistema(datos, row, w_total, h_total, dict(sys))
+        cw, ch = int(s["canvas_width"]), int(s["canvas_height"])
+        recortes = []
+        for a, b, xc, yc in filas:
+            b = min(b, a + max(0, cw - xc))   # nada fuera del lienzo por la derecha (como el render)
+            if a < b and yc < ch:
+                recortes.append([int(a), int(b), int(xc), int(yc)])
+        out.append({"name": row, "suffix": f"SYS_{row}", "width": cw, "height": ch,
+                    "mask": int(s.get("canvas_mask") or 0), "banda": [int(y0), int(y1)], "filas": recortes})
+    return out

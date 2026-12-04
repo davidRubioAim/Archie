@@ -44,6 +44,21 @@ RESUME_DELAY_MS = 900                   # reanudar tras dejar de tocar sliders
 _READERS = weakref.WeakSet()
 
 
+def sobre(dst, img, pos):
+    """v1.14: pega img (RGBA) ENCIMA de dst (RGBA) con composición "over" de verdad (Image.alpha_composite).
+    Image.paste(img, pos, img) mezcla también el canal alfa (alfa = a*a + fondo*(1-a)): en los bordes con feather / blur
+    el lienzo se quedaba semitransparente (0.75 en a = 0.5) y, al mostrarlo sobre el fondo oscuro de la ventana,
+    salían franjas oscuras en cada borde con alfa de los ELEMENTS."""
+    if img.mode != "RGBA":
+        img = img.convert("RGBA")
+    x, y = int(pos[0]), int(pos[1])
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(dst.width, x + img.width), min(dst.height, y + img.height)
+    if x1 <= x0 or y1 <= y0:
+        return
+    dst.alpha_composite(img, (x0, y0), (x0 - x, y0 - y, x1 - x, y1 - y))
+
+
 @atexit.register
 def _stop_all_readers():
     for r in list(_READERS):
@@ -82,6 +97,14 @@ class ProxyReader:
         ]
         frame_size = self.width * self.height * 4
         try:
+            # v1.14: alfa premultiplicado (ProRes 4444 de AE) -> recto, como FRAME_CACHE y el render. Sin esto, al
+            # reproducir, los bordes con feather / blur de los ELEMENTS salían como franjas oscuras (en pausa no).
+            from alpha_utils import es_premultiplicado, despremultiplicar
+            premult = es_premultiplicado(self.path)
+        except Exception as e:
+            debug(f"Reproductor: no se pudo comprobar el alfa de '{os.path.basename(self.path)}': {e}")
+            premult, despremultiplicar = False, None
+        try:
             params = cross_platform_popen_params({"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL, "stdin": subprocess.DEVNULL})
             self._proc = subprocess.Popen(cmd, bufsize=frame_size * 4, **params)
             read = self._proc.stdout.read
@@ -89,6 +112,8 @@ class ProxyReader:
                 data = read(frame_size)
                 if len(data) < frame_size:
                     break
+                if premult:
+                    data = bytes(despremultiplicar(data, self.width, self.height))
                 self.frames.append(data)
             if not self.frames and not self._stopped:
                 raise RuntimeError("ffmpeg no devolvió frames")
@@ -99,7 +124,8 @@ class ProxyReader:
         finally:
             self.done = True
             self._kill()
-            debug(f"Reproductor: proxy {os.path.basename(self.path)} {self.width}x{self.height} -> {len(self.frames)} frames")
+            debug(f"Reproductor: proxy {os.path.basename(self.path)} {self.width}x{self.height} -> {len(self.frames)} frames"
+                  f" (alfa {'premultiplicado -> recto' if premult else 'recto'})")
 
     def _kill(self):
         proc = self._proc
@@ -248,7 +274,10 @@ class Vista:
                 if piece is None:
                     piece = img.resize((tw, th), _BILINEAR, box=box)
                     store[k] = piece
-                canvas.paste(piece, (dx, dy), piece if inst.get("mask", True) else None)
+                if inst.get("mask", True):
+                    sobre(canvas, piece, (dx, dy))   # v1.14: "over" de verdad (antes paste: alfa del lienzo < 1)
+                else:
+                    canvas.paste(piece, (dx, dy))
         return canvas
 
 

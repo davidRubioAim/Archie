@@ -8,8 +8,8 @@ from moviepy import VideoFileClip
 from motor_distribucion import calcular_layout_data, generar_imagen_arquitectura
 from log_utils import debug, log_error
 from stadium_loader import AMPLIFY_ACTIVO  # v0.91
-from amplify import geo_de_perfil, caja, bandas_fondo, mosaico, pintar_sin_led  # v0.95 / v0.96
-from edge_cases import edge_de, pintar_zonas_negras
+from amplify import salidas_ae, geo_de_perfil, caja, bandas_fondo, mosaico, pintar_sin_led  # v0.95 / v0.96
+from edge_cases import edge_de, pintar_zonas_negras, es_mega_strip, sectores_para  # v1.15: MEGA STRIP
 from auto_solver import resolver as resolver_arquitectura, completar_goal  # v0.61 / v0.66
 
 try:
@@ -243,11 +243,22 @@ class BatchManager:
                     "height": sys_h
                 }
             }
+            # v1.15: MEGA STRIP -> System File sin apilar (el strip tal cual, una sola fila)
+            if stadium_info.get("Mega Strip") or es_mega_strip(stadium_info["Width"], stadium_info["Height"], sys_w, sys_h):
+                data["system_setup"]["mega_strip"] = True
+                data["system_file"]["mega_strip"] = True
+                sectores = sectores_para(stadium_info.get("Sectors"), stadium_info["Width"], stadium_info["Height"], sys_w, sys_h)
+                if sectores:   # v1.15: un System File por sector
+                    data["system_setup"]["sectores"] = sectores
+                    data["system_file"]["sectores"] = sectores
             edge = stadium_info.get("Edge Case") or {}
             if edge.get("tramos"):
                 data["system_file"]["tramos"] = edge["tramos"]
             if edge.get("zonas_negras"):
                 data["zonas_negras"] = edge["zonas_negras"]
+            salidas = salidas_ae(data, data["system_setup"])   # v1.15: AMPLIFY, 1st / 2nd row para AE
+            if salidas:
+                data["system_file"]["salidas"] = salidas
 
             self.generate_reference_pngs(data, stadium_name, base_filename, out_dir, cancel_check=cancelado)
             preparados.append((data, stadium_name))
@@ -325,6 +336,9 @@ class BatchManager:
             "under_hotspots": getattr(self.app, "current_under_hotspots", True),
             "even_spacing": getattr(self.app, "current_even_spacing", True),   # v0.62
             "overrides": dict(getattr(self.app, "arch_overrides", {}) or {}),  # v1.08
+            "no_logos_entre_anims": bool(getattr(self.app, "no_logos_entre_anims_var", None) and self.app.no_logos_entre_anims_var.get()),  # v1.13
+            "logo_under_encima": bool(self.app.logo_under_var.get() and getattr(self.app, "logo_under_encima_var", None)
+                                      and self.app.logo_under_encima_var.get()),   # v1.14
         }
 
         w_total = stadium_info["Width"]

@@ -22,7 +22,9 @@ CONFIG_KEYS = ("stretch_limit", "squash_logos", "stretch_fit_per", "qty_goal", "
                "margin_tl", "under_hotspots",  # v0.61
                "even_spacing",                  # v0.62
                "f2_custom", "f2_qty_corner", "f2_qty_cb", "f2_qty_tl", "f2_margin", "f2_max_anim",  # v0.95
-               "overrides")                     # v1.08: excepciones confirmadas en el chat (avisos de arquitectura)
+               "overrides",                     # v1.08: excepciones confirmadas en el chat (avisos de arquitectura)
+               "no_logos_entre_anims",                  # v1.13: modo NO LOGOS BETWEEN ANIM ZONES, por campaña
+               "logo_under_encima")                     # v1.14: LOGO UNDER con los logos encima de las ANIM ZONES
 
 
 def solver_legacy():
@@ -213,4 +215,6 @@ def config_campana(perfil, nombre_estadio, archivos, defaults):
     config = dict(config)
     config["stretch_fit_per"] = bool(defaults.get("stretch_fit", False))
     config["margin"] = margin
+    config["no_logos_entre_anims"] = bool(defaults.get("no_logos_entre_anims", False))   # v1.13
+    config["logo_under_encima"] = bool(config.get("logo_under") and defaults.get("logo_under_encima", False))   # v1.14
     return config, msg

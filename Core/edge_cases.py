@@ -18,6 +18,7 @@ Todo en píxeles: un tramo puede cortar un cabinet por la mitad.
 Dentro de la app, el resultado viaja en datos["config"]["edge_case"] (y así llega a los render y al JSON de AE).
 """
 import json
+import re
 import os
 
 OVERRIDES_FILE = "stadium_overrides.json"
@@ -143,12 +144,127 @@ def reservas_laterales(edge, w_total):
     return izq, w_total - fin
 
 
-def filas_system(w_total, h_slice, sys_w, sys_mask, off_x, off_y, edge=None):
+def es_mega_strip(w_total, h_total, sys_w, sys_h):
+    """v1.15: MEGA STRIP = el System File es el perímetro entero en una sola línea (sin apilar filas):
+    lienzo al menos tan ancho como el strip y no más alto que una fila (p. ej. CSKA Sofia 24960x90)."""
+    try:
+        w_total, h_total, sys_w, sys_h = (int(v or 0) for v in (w_total, h_total, sys_w, sys_h))
+    except (TypeError, ValueError):
+        return False
+    return w_total > 0 and h_total > 0 and sys_w >= w_total and 0 < sys_h <= h_total
+
+
+# ---------------------------------------------------------------- v1.15: MEGA STRIP por SECTORES
+# CSKA Sofia / Pafos: celda Canvas Width "24960\n(11880/11880)" -> el perímetro entero (24960) se entrega en
+# 2 System Files, SECTOR LEFT y SECTOR RIGHT (11880x90 cada uno); el hueco del medio (CB de 1200 px) no se renderiza.
+SECTOR_MAX_LADO = 16384   # más ancho no cabe en H.264 (libx264)
+_NUM = r"\d[\d.,]*"
+
+
+def _num(texto):
+    return int(re.sub(r"[.,\s]", "", texto))
+
+
+def parse_canvas_width(valor):
+    """Celda Canvas Width -> (ancho | None, [anchos de sector] | None).
+    '3840' -> (3840, None) · '24960\\n(11880px/11880px)' / '24,960 (11880 / 11880)' -> (24960, [11880, 11880])."""
+    s = str(valor if valor is not None else "").strip()
+    if not s or s == "-":
+        return None, None
+    m = re.match(rf"^\s*({_NUM})\s*(?:px)?\s*(?:\((.*)\))?\s*$", s, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None, None
+    ancho = _num(m.group(1))
+    if m.group(2) is None:
+        return ancho, None
+    partes = [p.strip() for p in m.group(2).split("/")]
+    anchos = []
+    for p in partes:
+        pm = re.match(rf"^({_NUM})\s*(?:px)?$", p, re.IGNORECASE)
+        if not pm:
+            raise ValueError(f"sectores no válidos '({m.group(2).strip()})'")
+        anchos.append(_num(pm.group(1)))
+    return ancho, anchos
+
+
+def nombres_sectores(n):
+    return ["SECTOR LEFT", "SECTOR RIGHT"] if n == 2 else [f"SECTOR {i}" for i in range(1, n + 1)]
+
+
+def sectores_desde_anchos(w_total, anchos):
+    """[ancho, ...] -> [{"name", "x0", "w"}]. El primero empieza en 0 y el último acaba en w_total; lo que sobra
+    (el CB del medio) se reparte a partes iguales entre sectores y no se renderiza. ValueError si no cabe."""
+    anchos = [int(a) for a in anchos or []]
+    if len(anchos) < 2:
+        raise ValueError("hacen falta al menos 2 sectores")
+    if any(a <= 0 for a in anchos):
+        raise ValueError("sector de ancho 0")
+    if any(a > SECTOR_MAX_LADO for a in anchos):
+        raise ValueError(f"sector de más de {SECTOR_MAX_LADO} px")
+    sobra = int(w_total) - sum(anchos)
+    if sobra < 0:
+        raise ValueError(f"los sectores ({'+'.join(map(str, anchos))} = {sum(anchos)}) no caben en {w_total}")
+    huecos = len(anchos) - 1
+    out, x = [], 0
+    for i, (nombre, a) in enumerate(zip(nombres_sectores(len(anchos)), anchos)):
+        if i == len(anchos) - 1:
+            x = int(w_total) - a   # el último acaba justo en el final del strip
+        out.append({"name": nombre, "x0": x, "w": a})
+        x += a + sobra // huecos + (1 if i < sobra % huecos else 0)
+    return out
+
+
+def sectores_para(sectores, w_total, h_total, sys_w, sys_h):
+    """Sectores del perfil que siguen valiendo con estas medidas (el panel se puede editar a mano); si no, []."""
+    if not sectores or not es_mega_strip(w_total, h_total, sys_w, sys_h) or int(sys_w) != int(w_total):
+        return []
+    try:
+        ok = all(0 <= int(s["x0"]) and int(s["x0"]) + int(s["w"]) <= int(w_total) for s in sectores)
+    except (KeyError, TypeError, ValueError):
+        return []
+    return [dict(s) for s in sectores] if ok else []
+
+
+def row_target_sector(nombre):
+    """'SECTOR LEFT' -> 'SECTOR_LEFT' (sufijo de archivo y row_target del render)."""
+    return str(nombre).strip().upper().replace(" ", "_")
+
+
+def sectores_de(datos):
+    """Sectores del System File que viajan en datos (system_setup o system_file); [] si no hay."""
+    datos = datos or {}
+    return ((datos.get("system_setup") or {}).get("sectores")
+            or (datos.get("system_file") or {}).get("sectores") or [])
+
+
+def sector_de(datos, row_target):
+    for s in sectores_de(datos):
+        if row_target_sector(s["name"]) == str(row_target or "").upper():
+            return s
+    return None
+
+
+def salidas_system(datos):
+    """System Files que salen de un trabajo: [(sufijo del archivo, row_target)].
+    Sectores -> uno por sector · AMPLIFY -> 1st / 2nd row · resto -> uno ('SYS', None)."""
+    sectores = sectores_de(datos)
+    if sectores:
+        return [(f"SYS_{row_target_sector(s['name'])}", row_target_sector(s["name"])) for s in sectores]
+    if (datos or {}).get("config", {}).get("amplify"):
+        return [("SYS_1ST_ROW", "1ST_ROW"), ("SYS_2ND_ROW", "2ND_ROW")]
+    return [("SYS", None)]
+
+
+def filas_system(w_total, h_slice, sys_w, sys_mask, off_x, off_y, edge=None, mega=False):
     """Reparto del strip en el System File: [(x_ini, x_fin, x_lienzo, y_lienzo)].
-    Con tramos explícitos (edge case) se usan tal cual; si no, el estándar de siempre."""
+    Con tramos explícitos (edge case) se usan tal cual; si no, el estándar de siempre.
+    v1.15: MEGA STRIP (mega=True) -> una sola fila con el strip tal cual (nunca se apila)."""
     tramos = (edge or {}).get("tramos")
     if tramos:
         return [tuple(t) for t in tramos]
+    if mega:
+        x_lienzo = max(0, min(int(off_x or 0), int(sys_w) - int(w_total)))
+        return [(0, w_total, x_lienzo, off_y)] if w_total > 0 else []
     advance = max(1, sys_w - sys_mask)
     filas = []
     for i in range(-(-(w_total + off_x) // advance)):
@@ -199,7 +315,10 @@ def pintar_zonas_negras(img, zonas):
 # ---------------------------------------------------------------- v0.61: orden de capas
 def logos_bajo_anims(datos):
     """True si la arquitectura es Logo Under: los logos van DEBAJO de las ANIM ZONES (render, previews y AE).
-    En el resto de modos los logos no se solapan con las ANIM ZONES y el orden da igual."""
+    En el resto de modos los logos no se solapan con las ANIM ZONES y el orden da igual.
+    v1.14: con "Logo under over Anim Zones" (config logo_under_encima) los logos van ENCIMA -> False."""
+    if (datos.get("config") or {}).get("logo_under_encima"):
+        return False
     if (datos.get("config") or {}).get("logo_under"):
         return True
     for zona in (datos.get("zonas") or {}).values():

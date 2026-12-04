@@ -61,6 +61,7 @@ from campaign_loader import normalizar_codigo, codigo_valido  # noqa: E402
 from nas_campaigns import (NasIndex, safe_name, NOMBRES, raices,  # noqa: E402
                            ST_NO_NAS, ST_NOT_FOUND, ST_INCOMPLETE, ST_REVIEW, ST_READY)
 from stadium_loader import load_stadium_library, ROW_SUFFIX, _clean_name  # noqa: E402
+from edge_cases import salidas_system  # noqa: E402  v1.15: System Files de un trabajo
 from elements_variants import inspeccionar_variantes, ST_FOUND  # noqa: E402
 
 VERSION = "v0.87-worker"
@@ -218,8 +219,8 @@ def note_ready(code):
 
 def note_done(code, stadium, rec):
     return (f"✔ DELIVERED · {code} · {stadium}\n\n"
-            f"Download (System File, JSON and 3D Preview):\n{rec.get('link', '')}\n\n"
-            f"NAS: {rec.get('nas', '')}\n"
+            f"Google Drive (System File, JSON and 3D Preview):\n{rec.get('link', '')}\n\n"
+            f"NAS:\n{rec.get('nas', '')}\n\n"
             f"Rendered {rec.get('at', '')}")
 
 
@@ -261,8 +262,9 @@ def nota_versiones(code, info, filas, bloqueada, recs):
                        "Please ask the Studio to create / fix the ELEMENTS in:", info.get("path") or ""]
     rec = next(iter(recs.values()), None)
     if rec:
-        lineas += ["", f"Download (System File, JSON and 3D Preview per version):", rec.get("link", ""),
-                   f"NAS: {rec.get('nas', '')}"]
+        # v1.12: Drive y NAS en bloques separados (el .gs enlaza el código de la celda a la URL de Drive)
+        lineas += ["", "Google Drive (System File, JSON and 3D Preview per version):", rec.get("link", ""),
+                   "", "NAS:", rec.get("nas", "")]
     return "\n".join(lineas)
 
 
@@ -280,7 +282,7 @@ def carpeta_bcsa(base):
 
 
 # Archivos que genera Archie en BCSA\<Estadio>[\<versión>]: JSON, System File(s) y 3D Preview
-SALIDA_RE = re.compile(r"(ARCHIETOAE\.JSON|_SYS(_1ST_ROW|_2ND_ROW)?\.MP4|3D_PREVIEW\.MP4)$")
+SALIDA_RE = re.compile(r"(ARCHIETOAE\.JSON|_SYS(_1ST_ROW|_2ND_ROW|_SECTOR_\w+)?\.MP4|3D_PREVIEW\.MP4)$")   # v1.15: sectores
 
 
 def borrar_salidas_nas(carpeta, code):
@@ -713,8 +715,7 @@ class Worker:
         cb._escribir(json_path, doc)
 
         # Pasos y su peso en la barra: System File(s) 55 % · Preview 30 % · NAS 5 % · Drive 10 %
-        sistemas = ([("SYS_1ST_ROW", "1ST_ROW"), ("SYS_2ND_ROW", "2ND_ROW")]
-                    if doc.get("config", {}).get("amplify") else [("SYS", None)])
+        sistemas = salidas_system(doc)   # v1.15: AMPLIFY (1st/2nd row), sectores del MEGA STRIP o uno solo
         salidas = [json_path]
         base_pct = 0.0
         for i, (sufijo, row) in enumerate(sistemas, 1):

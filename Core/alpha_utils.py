@@ -78,7 +78,7 @@ def _ruta_disco():
 
 
 def _clave_disco(key):
-    return "|".join(str(x) for x in key)
+    return "v2|" + "|".join(str(x) for x in key)   # v1.14: v2 = detección con muestra en t=0 (repite las antiguas)
 
 
 def _disco():
@@ -181,7 +181,8 @@ def es_premultiplicado(path):
 
 
 def _detectar(path, dur):
-    tiempos = [dur * f for f in (0.25, 0.5, 0.75)] if dur > 0.2 else [0.0]
+    # v1.14: también el principio (t=0): los LOGO UNDER solo se ven al inicio y luego son transparentes
+    tiempos = [0.0] + [dur * f for f in (0.25, 0.5, 0.75)] if dur > 0.2 else [0.0]
     muestras = [None] * len(tiempos)
 
     def una(i, t):
@@ -234,3 +235,55 @@ def despremultiplicar_img(img):
     from PIL import Image
     w, h = img.size
     return Image.frombytes("RGBA", (w, h), bytes(despremultiplicar(img.tobytes(), w, h)))
+
+# ---------------------------------------------------------------- v1.14: bordes con alfa de las ANIM ZONES
+_bordes = {}
+
+
+def bordes_alfa(path):
+    """(izq, der): fracción del ancho, a cada lado, que no es opaca del todo (margen transparente + feather / blur).
+    La usa NO LOGOS BETWEEN ANIM ZONES para solapar las ANIM ZONES y que no se vea el fondo entre ellas.
+    (0, 0) si el ELEMENT es opaco, no tiene alfa o no tiene ninguna columna opaca (no se sabe qué solapar)."""
+    if not path:
+        return (0.0, 0.0)
+    try:
+        key = _sig(path)
+    except OSError:
+        return (0.0, 0.0)
+    with _lock:
+        if key in _bordes:
+            return _bordes[key]
+    from log_utils import debug
+    res = (0.0, 0.0)
+    try:
+        from frame_cache import is_video
+        if is_video(path):
+            info = _info_video(path)
+            if _puede_tener_alfa(info):
+                dur = float(info["duration"]) if info else _probe_dur(path)
+                tiempos = [dur * f for f in (0.25, 0.5, 0.75)] if dur > 0.2 else [0.0]
+                muestras = [m for m in (_sample(path, t) for t in tiempos) if m is not None]
+            else:
+                muestras = []
+        else:
+            from PIL import Image
+            with Image.open(path) as im:
+                muestras = [np.asarray(im.convert("RGBA"))] if "A" in im.getbands() or "transparency" in im.info else []
+        if muestras:
+            col = np.min([m[..., 3].min(axis=0) for m in muestras], axis=0)   # alfa mínimo de cada columna
+            opacas = np.nonzero(col >= 250)[0]
+            w = float(len(col))
+            if opacas.size:
+                res = (opacas[0] / w, (len(col) - 1 - opacas[-1]) / w)
+        try:
+            debug(f"[Alpha] {os.path.basename(path)}: bordes no opacos {res[0] * 100:.1f}% / {res[1] * 100:.1f}%")
+        except Exception:
+            pass
+    except Exception as e:
+        try:
+            debug(f"[Alpha] {os.path.basename(path)}: no se pudieron medir los bordes: {e}")
+        except Exception:
+            pass
+    with _lock:
+        _bordes[key] = res
+    return res
