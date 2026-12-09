@@ -7,6 +7,7 @@ menú de clic derecho (Duplicate / Remove), Supr / Ctrl+D / Esc, bloqueo de slid
 rejilla va siempre activado. La barra de ayuda flota bajo el título y no mueve los paneles.
 La lógica de la arquitectura (espejo, empuje, fronteras, LOGO UNDER) vive en manual_layout.py.
 """
+import sys
 import tkinter as tk
 from tkinter import messagebox
 import traceback
@@ -19,6 +20,16 @@ from manual_layout import ManualLayout
 from motor_distribucion import Distribuidor, segmentos_arquitectura
 from video_player import PhotoTarget
 
+def alt_pulsado(event):
+    """v1.17: ALT (Option en macOS) pulsado durante el evento de ratón."""
+    st = int(getattr(event, "state", 0) or 0)
+    if sys.platform.startswith("win"):
+        return bool(st & 0x20000)
+    if sys.platform == "darwin":
+        return bool(st & 0x0010)
+    return bool(st & 0x0008)
+
+
 C_SEL = (255, 9, 154, 255)        # magenta de la app
 DRAG_FRAME_MS = 16   # v1.05: repintado del arrastre en modo manual (≈60 fps)
 C_ESPEJO = (255, 150, 210, 255)
@@ -30,8 +41,14 @@ AYUDA_MANUAL = (
     "The first change switches the layout to MANUAL MODE.\n\n"
     "• Everything is symmetric: the mirror element moves too "
     "(Goal Line Left ↔ Goal Line Right, left ↔ right half of the Touchline).\n"
-    "• Elements never overlap. Pushing an element moves its neighbours, keeping at least the Margin; when there "
-    "is no room left, the ANIM ZONES squash automatically up to the Squash Limit.\n"
+    "• Elements never overlap. Dragging works with ANCHORS (the HOTSPOTS: the logo group behind the goal, the "
+    "logos at the corners, next to the Center Board and at the near ends). Anchors stay put; only the elements "
+    "between the dragged one and the nearest anchor on each side are re-spaced, all their gaps by the same "
+    "factor. In a group of 3 or more logos (e.g. the GOAL), dragging an outer logo opens / closes the group "
+    "against its central logo, and dragging an inner one moves the whole group. When the gaps reach the "
+    "Margin, the ANIM ZONES squash up to the Squash Limit (always the last resort).\n"
+    "• ALT + drag: free move. Only that element moves, between its neighbours (Margin included), "
+    "without pushing or re-spacing anything.\n"
     "• Elements stay inside their section (Goal Line up to the corner, Touchline between corners) and never "
     "cover the Center Board.\n"
     "• Right click an element: Duplicate / Remove. Duplicate moves the element half a step to one side and "
@@ -690,7 +707,8 @@ class ManualModeMixin:
         if self.player.playing:
             self.player.pause()
         self.manual_drag = {"uid": uid, "x": event.x_root, "snap": m.clone(), "base": self._shown_strip,
-                            "view": self._mv_vista(), "moved": False, "model": None}
+                            "view": self._mv_vista(), "moved": False, "model": None,
+                            "libre": alt_pulsado(event)}   # v1.17: ALT + arrastre = movimiento libre
         self._mv_repintar_sel(m)
         return True
 
@@ -710,6 +728,7 @@ class ManualModeMixin:
         if not d["moved"] and abs(dxp) < 3:
             return True
         d["moved"] = True
+        d["libre"] = alt_pulsado(event)   # v1.17: se puede pulsar / soltar ALT a mitad del arrastre
         # v1.05: el ratón manda muchos más eventos de los que se pueden pintar; se guarda el último y se pinta
         # una vez por fotograma (~60 fps). Antes cada evento clonaba el modelo y recomponía la vista: lag al arrastrar.
         d["dxp"] = dxp
@@ -727,14 +746,15 @@ class ManualModeMixin:
     def _mv_arrastre(self, d):
         """Aplica el último desplazamiento pendiente del arrastre (vista rápida, sin render)."""
         dxp = d.get("dxp")
-        if dxp is None or dxp == d.get("aplicado"):
+        clave = (dxp, bool(d.get("libre")))
+        if dxp is None or clave == d.get("aplicado"):
             return
-        d["aplicado"] = dxp
+        d["aplicado"] = clave
         v = d["view"]
         if v is None:
             return
         m = d["snap"].clone()
-        ok, _ = m.mover(d["uid"], dxp / v["sx"])
+        ok, _ = m.mover(d["uid"], dxp / v["sx"], "libre" if d.get("libre") else "anclas")
         if not ok:
             return
         d["model"] = m

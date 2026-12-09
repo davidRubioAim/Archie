@@ -127,6 +127,62 @@ def legalizar(items, g, L, R, entero=False):
     return True
 
 
+# ---------------------------------------------------------------------------------------------- v1.17: anclas
+def _escalar(h, m, total):
+    """Huecos h multiplicados por un mismo factor f (sin bajar de su mínimo m) para que sumen total."""
+    n = len(h)
+    if n == 0:
+        return []
+    if total <= sum(m) + 1e-9:
+        return list(m)
+    if sum(h) <= 1e-9:
+        extra = (total - sum(m)) / float(n)
+        return [mi + extra for mi in m]
+    F = lambda f: sum(max(mi, f * hi) for mi, hi in zip(m, h))
+    lo, hi_f = 0.0, 1.0
+    while F(hi_f) < total and hi_f < 1e9:
+        hi_f *= 2.0
+    for _ in range(60):
+        mid = (lo + hi_f) / 2.0
+        if F(mid) < total:
+            lo = mid
+        else:
+            hi_f = mid
+    return [max(mi, hi_f * hi) for mi, hi in zip(m, h)]
+
+
+def _repartir(items, P, Q, h, m, reserva):
+    """Recoloca items (en orden) entre P y Q. h: huecos actuales (len(items) + 1), m: sus mínimos, reserva: huecos
+    junto a una pared (no se escalan; solo ceden cuando los interiores ya están en su mínimo).
+    Orden: 1) huecos interiores por el mismo factor, 2) huecos de la pared, 3) squash de las ANIM ZONES."""
+    n = len(items)
+    libre = Q - P - sum(it["w"] for it in items)
+    I = [i for i in range(n + 1) if not reserva[i]]
+    Rv = [i for i in range(n + 1) if reserva[i]]
+    gaps = list(h)
+    sum_r = sum(h[i] for i in Rv)
+    min_i = sum(m[i] for i in I)
+    min_r = sum(m[i] for i in Rv)
+    if I and libre - sum_r >= min_i - 1e-9:
+        for i, v in zip(I, _escalar([h[i] for i in I], [m[i] for i in I], libre - sum_r)):
+            gaps[i] = v
+    elif Rv and libre - min_i >= min_r - 1e-9:
+        for i in I:
+            gaps[i] = m[i]
+        for i, v in zip(Rv, _escalar([h[i] for i in Rv], [m[i] for i in Rv], libre - min_i)):
+            gaps[i] = v
+    else:
+        gaps = list(m)
+        falta = min_i + min_r - libre
+        if falta > 1e-9 and not _comprimir(items, falta, False):
+            return False
+    x = P + gaps[0]
+    for i, it in enumerate(items):
+        it["x"] = x
+        x += it["w"] + gaps[i + 1]
+    return True
+
+
 # ---------------------------------------------------------------------------------------------- modelo
 class ManualLayout:
     """Arquitectura en MODO MANUAL. Se crea a partir de los datos del motor (calcular_layout_data)."""
@@ -151,6 +207,7 @@ class ManualLayout:
         self.cb = int(z.get("ZONA_3", {}).get("width") or 0)
         self.cb_start = float(z["ZONA_3"]["x_inicio"]) if self.cb > 0 else self.W / 2.0
         cfg = datos.get("config") or {}
+        self._cfg = {"edge_case": dict(cfg.get("edge_case") or {})}   # v1.17: Goal Position para los HOTSPOTS
         self.lu = bool(cfg.get("logo_under"))
         edge = cfg.get("edge_case") or {}
         self.negras = [(float(a), float(b)) for a, b in (edge.get("zonas_negras") or [])]
@@ -542,8 +599,11 @@ class ManualLayout:
                     return ci, k
         return None, None
 
-    def mover(self, uid, dx):
-        """Mueve el elemento dx px (en pantalla, en su fila). -> (ok, mensaje)"""
+    def mover(self, uid, dx, modo="anclas"):
+        """Mueve el elemento dx px (en pantalla, en su fila). -> (ok, mensaje)
+        v1.17 modo: "anclas" (por defecto): los HOTSPOTS hacen de ancla y solo se reparten los huecos entre el
+        elemento y las anclas de cada lado (mismo factor). "libre" (ALT): solo se mueve el elemento, entre sus
+        vecinos, sin empujar a nadie. "empujar": el empuje de antes (LOGO UNDER sigue con él)."""
         ok, msg = self.puede_mover(uid)
         if not ok:
             return False, msg
@@ -560,12 +620,152 @@ class ManualLayout:
             destino = it["x"] + d / cad["grid"]["p"]
         else:
             destino = it["x"] + d
-        nuevos = resolver(cad["items"], k, k, destino, cad["g"], cad["L"], cad["R"], cad["celdas"])
+        if cad["celdas"] or self.lu or modo == "empujar":
+            nuevos = resolver(cad["items"], k, k, destino, cad["g"], cad["L"], cad["R"], cad["celdas"])
+        elif modo == "libre":
+            nuevos = self._mover_libre(cad, k, d)
+        else:
+            nuevos = self._mover_anclas(cad, k, d)
         if nuevos is None:
             return False, "No room to move it."
         cad["items"] = nuevos
         self._escribir(par, s, cads)
         return True, ""
+
+    # ------------------------------------------------------------------ v1.17: arrastre por anclas (HOTSPOTS)
+    @staticmethod
+    def _rachas(its):
+        """Rachas de logos seguidos (sin ANIM ZONE entre ellos): [(a, b)] índices incluidos."""
+        res, i, n = [], 0, len(its)
+        while i < n:
+            if its[i]["e"]["tipo"] == "static_logo":
+                j = i
+                while j + 1 < n and its[j + 1]["e"]["tipo"] == "static_logo":
+                    j += 1
+                res.append((i, j))
+                i = j + 1
+            else:
+                i += 1
+        return res
+
+    def _punto_goal(self):
+        """Posición de la portería en el GL izquierdo (espacio izquierdo)."""
+        edge = ((getattr(self, "_cfg", None) or {}).get("edge_case") or {})
+        gp = edge.get("goal_position")
+        if gp is not None:
+            return float(gp)
+        return (self.lat + float(self.gl)) / 2.0
+
+    def hotspots(self, cad):
+        """Rachas de logos que son HOTSPOT en la cadena: la de cada extremo (logo cerca / corner / centro) y, en el
+        Goal Line, el grupo del GOAL (la racha interior más larga; a igualdad, la más cercana a la portería)."""
+        its = cad["items"]
+        rachas = self._rachas(its)
+        if not rachas:
+            return []
+        hot = []
+        if rachas[0][0] == 0:
+            hot.append(rachas[0])
+        if rachas[-1][1] == len(its) - 1 and rachas[-1] not in hot:
+            hot.append(rachas[-1])
+        if cad.get("par") == "GL":
+            resto = [r for r in rachas if r not in hot]
+            if resto:
+                pg = self._punto_goal()
+
+                def dist(r):
+                    a, b = its[r[0]], its[r[1]]
+                    return abs((a["x"] + b["x"] + b["w"]) / 2.0 - pg)
+                hot.append(min(resto, key=lambda r: (-(r[1] - r[0]), dist(r))))
+        return sorted(hot)
+
+    def _mover_anclas(self, cad, k, d):
+        """Arrastre con anclas. El HOTSPOT no se mueve salvo que lo arrastres; dentro de un grupo de 3 o más
+        logos, los extremos abren / cierran el grupo contra el logo central y los interiores mueven el grupo
+        entero. Entre el bloque arrastrado y el ancla de cada lado, los huecos se escalan por el mismo factor;
+        los huecos contra la pared del tramo no se tocan hasta que los interiores llegan al Margin, y el squash
+        de las ANIM ZONES va lo último. -> items nuevos o None"""
+        out = [dict(it) for it in cad["items"]]
+        n = len(out)
+        hot = self.hotspots(dict(cad, items=out))
+        ancla = set()
+        grupo = None
+        for a, b in hot:
+            ancla.update(range(a, b + 1))
+            if a <= k <= b:
+                grupo = (a, b)
+        b0, b1 = k, k
+        izq = der = None   # ancla fija del lado del grupo (logo central)
+        if grupo:
+            a, b = grupo
+            nr = b - a + 1
+            if nr >= 3 and a < k < b:
+                b0, b1 = a, b
+            elif nr >= 2:
+                mids = [a + (nr - 1) // 2] if nr % 2 else [a + nr // 2 - 1, a + nr // 2]
+                if k == a:
+                    der = min(i for i in mids if i != k)
+                else:
+                    izq = max(i for i in mids if i != k)
+        if izq is None:
+            izq = next((j for j in range(b0 - 1, -1, -1) if j in ancla), -1)
+        if der is None:
+            der = next((j for j in range(b1 + 1, n) if j in ancla), n)
+        gmin = cad.get("gmin", cad["g"])
+
+        def lado(i0, i1, P, Q, pared_i, pared_d, m_pi, m_pd):
+            seg = out[i0:i1]
+            bordes = [P] + [it for it in seg] + [Q]
+            h = []
+            for u, v in zip(bordes, bordes[1:]):
+                x1 = u if isinstance(u, float) else u["x"] + u["w"]
+                x2 = v if isinstance(v, float) else v["x"]
+                h.append(max(0.0, x2 - x1))
+            m = [min(gmin, hh) for hh in h]
+            res = [False] * len(h)
+            if pared_i:
+                m[0], res[0] = min(m_pi, h[0]), True
+            if pared_d:
+                m[-1], res[-1] = min(m_pd, h[-1]), True
+            return seg, h, m, res
+
+        P_L = float(cad["Lraw"]) if izq < 0 else float(out[izq]["x"] + out[izq]["w"])
+        Q_R = float(cad["Rraw"]) if der >= n else float(out[der]["x"])
+        m_pi = max(0.0, cad["L"] - cad["Lraw"])
+        m_pd = max(0.0, cad["Rraw"] - cad["R"])
+        x0 = out[b0]["x"]
+        offs = [out[i]["x"] - x0 for i in range(b0, b1 + 1)]
+        B = out[b1]["x"] + out[b1]["w"] - x0
+        segL, hL, mL, rL = lado(izq + 1, b0, P_L, float(x0), izq < 0, False, m_pi, 0.0)
+        segR, hR, mR, rR = lado(b1 + 1, der, float(x0 + B), Q_R, False, der >= n, 0.0, m_pd)
+        lo = P_L + sum(it["minw"] for it in segL) + sum(mL)
+        hi = Q_R - B - sum(it["minw"] for it in segR) - sum(mR)
+        if lo > hi + 1e-6:
+            return None
+        x = min(max(x0 + d, lo), hi)
+        for j, off in enumerate(offs):
+            out[b0 + j]["x"] = x + off
+        if not _repartir(segL, P_L, x, hL, mL, rL) or not _repartir(segR, x + B, Q_R, hR, mR, rR):
+            return None
+        return out
+
+    def _mover_libre(self, cad, k, d):
+        """ALT + arrastre: solo se mueve el elemento, entre sus vecinos (Margin incluido). No empuja a nadie."""
+        out = [dict(it) for it in cad["items"]]
+        it = out[k]
+        gmin = cad.get("gmin", cad["g"])
+        if k > 0:
+            p = out[k - 1]
+            lo = p["x"] + p["w"] + min(gmin, max(0.0, it["x"] - p["x"] - p["w"]))
+        else:
+            lo = min(cad["L"], it["x"])
+        if k < len(out) - 1:
+            q = out[k + 1]
+            hi = q["x"] - min(gmin, max(0.0, q["x"] - it["x"] - it["w"])) - it["w"]
+        else:
+            hi = max(cad["R"] - it["w"], it["x"])
+        it["x"] = min(max(it["x"] + d, lo), hi)
+        return out
 
     def duplicar(self, uid):
         """-> (ok, mensaje, uid del nuevo)"""
