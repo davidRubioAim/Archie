@@ -15,6 +15,10 @@ su perfil sale entero del JSON. Formato de cada entrada:
   }
 
 Todo en píxeles: un tramo puede cortar un cabinet por la mitad.
+
+v1.20: los casos CUSTOM de la hoja (CANVAS MASK / OFFSET = "CUSTOM") ya no van aquí: salen de un MANIFEST JSON
+(Config/manifests/, ver manifests.py) que produce este mismo Edge Case. stadium_overrides.json queda solo para
+edge cases legacy sin manifest.
 Dentro de la app, el resultado viaja en datos["config"]["edge_case"] (y así llega a los render y al JSON de AE).
 """
 import json

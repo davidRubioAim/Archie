@@ -10,6 +10,9 @@ Orden de fuentes:
   3. Config/stadium_library.json         -> JSON legacy, por si acaso
   4. Perfil "Custom" mínimo hardcodeado
 
+v1.20: filas CUSTOM (CANVAS MASK / OFFSET X / OFFSET Y = "CUSTOM"): el System File y las zonas salen de un
+MANIFEST JSON (Config/manifests/, ver manifests.py). Canvas Width / Canvas Height siguen saliendo de la hoja.
+
 v0.52: después, Config/stadium_overrides.json (edge cases: Hoffenheim...) sustituye el perfil de esos
 estadios, venga de donde venga el resto. La hoja no se toca. Ver edge_cases.py.
 
@@ -27,6 +30,7 @@ import urllib.request
 
 from edge_cases import (cargar_overrides, aplicar_overrides, es_mega_strip, parse_canvas_width,
                         sectores_desde_anchos)
+from manifests import custom_de_celdas, resolver_custom, nombres_indice  # v1.20
 
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}"
 # v0.91: AMPLIFY (2nd row) desactivado de momento en toda la app (arquitectura, previews y system files).
@@ -58,7 +62,9 @@ COLUMN_MAP = {
     "competition": "Competition",  # aún no existe en la hoja; se usa si se añade
     "amplify": "Amplify",          # y/n
     "mapping": "Mapping",          # nombre del PNG de mapping (texto, se guarda tal cual)
+    "goal position": "Goal Position",   # v1.20: px absolutos desde el inicio del strip (lo usan los CUSTOM)
 }
+CUSTOM_KEYS = ("Canvas Mask", "Offset X", "Offset Y")   # v1.20: "CUSTOM" en alguna -> System File desde manifest
 TEXT_KEYS = ("Competition", "Amplify", "Mapping")
 # 'Deportivo A Coruña - 1st' / '... - 2nd'  -> mismo estadio Amplify, fila 1 o 2
 ROW_SUFFIX = re.compile(r"\s*-\s*(1st|2nd)\s*$", re.IGNORECASE)
@@ -126,6 +132,11 @@ def _to_bool(value):
 def _read_row(row, col_for_key):
     """Fila del CSV -> perfil con DEFAULTS + lo que traiga la hoja (sin validar)."""
     profile = dict(DEFAULTS)
+    es_custom, mid = custom_de_celdas(*(row[col_for_key[k]] if col_for_key.get(k, 1 << 30) < len(row) else ""
+                                        for k in CUSTOM_KEYS))
+    if es_custom:   # v1.20: se guarda en el perfil (y en la caché) para resolverlo al cargar
+        profile["System Custom"] = True
+        profile["Custom Manifest"] = mid or ""
     for key, col in col_for_key.items():
         raw = row[col] if col < len(row) else ""
         if key in TEXT_KEYS:
@@ -240,6 +251,8 @@ def parse_sheet_rows(rows):
                 warnings.append(f"{name}: sectores no validos ({e}) (fila {line_no})")
                 continue
             profile["Mega Strip"] = True
+        elif profile.get("System Custom"):
+            pass   # v1.20: el reparto sale del manifest; el lienzo es el de la hoja
         elif es_mega_strip(profile["Width"], profile["Height"], profile["Canvas Width"], profile["Canvas Height"]):
             profile["Mega Strip"] = True
         elif profile["Canvas Height"] > 4320 or profile["Canvas Width"] > 8192:
@@ -344,8 +357,27 @@ def _log_summary(log, stadiums, warnings, previous):
 def load_stadium_library(config_dir, log=print, fallback_dirs=()):
     """v0.52: carga normal + overrides de edge cases (la copia local de Config/ gana a la de la versión)."""
     data, source = _load_base_library(config_dir, log, fallback_dirs)
-    overrides = cargar_overrides([*reversed(fallback_dirs), config_dir], log)
-    data = _with_custom(aplicar_overrides({k: v for k, v in data.items() if k != "Custom"}, overrides, DEFAULTS, log))
+    dirs = [*reversed(fallback_dirs), config_dir]
+    overrides = cargar_overrides(dirs, log)
+    base = {k: v for k, v in data.items() if k != "Custom"}
+    # v1.20: filas CUSTOM -> manifest. Un CUSTOM con manifest gana al override legacy; sin manifest solo se
+    # mantiene si hay override legacy (si no, se quita: con el reparto estándar el System File saldría mal).
+    custom = {k: (v.get("Custom Manifest") or None) for k, v in base.items()
+              if isinstance(v, dict) and v.get("System Custom")}
+    # caché de antes de v1.20 (sin la marca "System Custom"): vale estar en Config/manifests/_estadios.json
+    for k in nombres_indice(dirs):
+        if k in base and isinstance(base[k], dict) and "System Custom" not in base[k]:
+            custom.setdefault(k, None)
+    base, sin_manifest = resolver_custom(base, custom, dirs, log)
+    resueltos = [k for k in custom if k in base and (base[k].get("Edge Case") or {}).get("origen") == "manifest"]
+    overrides = {k: v for k, v in overrides.items() if k not in resueltos}
+    for n, motivo in sin_manifest.items():
+        legacy = n in overrides
+        log(f"  [MANIFEST] {n}: CUSTOM sin manifest ({motivo}); "
+            + ("se usa stadium_overrides.json." if legacy else "se quita de la lista."))
+        if not legacy:
+            base.pop(n, None)
+    data = _with_custom(aplicar_overrides(base, overrides, DEFAULTS, log))
     if not AMPLIFY_ACTIVO:
         data = {k: _sin_amplify(k, v) for k, v in data.items()}
     return data, source

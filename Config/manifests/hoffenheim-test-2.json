@@ -1,0 +1,56 @@
+{
+  "id": "hoffenheim-test-2",
+  "webhook_status_visible": true,
+  "env": "https://test-api.adrenalinesport.com",
+  "endpoint": "/open/set/manifest/job/status",
+  "preset": "h264_very_fast",
+  "comment": "TSG Hoffenheim Full Perimeter 39360x192 Multi-Flow Test with crop and pad",
+  "duration_seconds": 20,
+  "fps": 60,
+  "canvas_width": 3840,
+  "canvas_height": 2160,
+  "cabinet_height": 192,
+  "canvas_mask": 0,
+  "offset": [0, 0],
+  "flow_blocks": [
+    {
+      "x": 0,
+      "y": 0,
+      "width": 3072,
+      "max_rows": 11
+    },
+    {
+      "x": 3072,
+      "y": 0,
+      "width": 768,
+      "max_rows": 11
+    }
+  ],
+  "inputs": {
+    "zn01": {
+      "file": "input/hoffenheim-test-2/261013_HYLO_COMOD_10560x192_GL.mp4",
+      "active": true,
+      "width": 10560
+    },
+    "zn02": {
+      "file": "input/hoffenheim-test-2/261013_HYLO_COMOD_17088x192_TL_Full.mov",
+      "active": true,
+      "width": 9120,
+      "crop": { "x": 0, "y": 0, "width": 8544, "height": 192 },
+      "pad": { "left": 576 }
+    },
+    "zn03": {
+      "file": "input/hoffenheim-test-2/261013_HYLO_COMOD_17088x192_TL_Full.mov",
+      "active": true,
+      "width": 9120,
+      "crop": { "x": 8544, "y": 0, "width": 8544, "height": 192 },
+      "pad": { "right": 576 }
+    },
+    "zn04": {
+      "file": "input/hoffenheim-test-2/261013_HYLO_COMOD_10560x192_GL.mp4",
+      "active": true,
+      "width": 10560
+    }
+  }
+}
+
