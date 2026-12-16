@@ -32,7 +32,7 @@ from log_utils import debug, log_error
 import tiempos as registro_tiempos   # v1.11: logs/archie_tiempos.log
 from frame_cache import FRAME_CACHE, is_video
 from remote_config import load_remote_config
-from auto_import import buscar_elements_hermanos, anims_de_carpeta
+from auto_import import buscar_elements_hermanos, anims_de_carpeta, detectar_tipo, BG_SMALL
 from auto_solver import resolver as resolver_arquitectura, completar_goal, CONFIG_KEYS
 import hotspot_solver  # v0.61: auto-solver por hotspots + referencias JSON aprobadas
 from campaign_panel import CampaignPanel  # v0.58: pestaña CAMPAIGNS (batch de campañas por estadio)
@@ -462,7 +462,8 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         self.media_mode.pack(side="right")
 
         self.drop_labels = {}
-        self.archivos_cargados = {"background": None, "center_board": None, "static_logo": None, "anim_zone": None, "anim_zones": []}
+        self.archivos_cargados = {"background": None, "center_board": None, "static_logo": None, "anim_zone": None, "anim_zones": [],
+                                  "background_small": None}   # v1.19: BG SMALL (solo modo STRIPS)
         
         self.media_body = ctk.CTkFrame(self.col_media, fg_color="transparent")
         self.media_body.pack(fill="both", expand=True)   # v1.02: crece con el divisor arrastrable
@@ -476,6 +477,10 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         self.create_main_drop_zone(self.drop_zones_frame, "Background", "background", 0, 0)
         self.cb_drop_col = self.create_main_drop_zone(self.drop_zones_frame, "Center Board", "center_board", 0, 1)
         self.create_main_drop_zone(self.drop_zones_frame, "Logo Layer", "static_logo", 1, 0)
+        # v1.19: BG SMALL, en el hueco del Center Board (que en modo STRIPS no se usa): solo se ve en STRIPS
+        self.bg_small_drop_col = self.create_main_drop_zone(self.drop_zones_frame, "BG Small (optional)",
+                                                            BG_SMALL, 0, 1)
+        self.bg_small_drop_col.grid_remove()
 
         col_anim = ctk.CTkFrame(self.drop_zones_frame, fg_color="transparent")
         col_anim.grid(row=1, column=1, sticky="new", padx=5, pady=2)
@@ -2676,12 +2681,17 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         if folder := ctk.filedialog.askdirectory(title="Select Destination"): self.output_path_var.set(folder)
 
     def on_drop(self, event, key):
-        if not self.estadio_listo(): return   # v1.11
         paths = self._dnd_paths(event)
+        if any(p.lower().endswith(".json") for p in paths):   # v1.18: el JSON trae su estadio (sin STEP 1)
+            self._soltar_archivos(paths)
+            return
+        if not self.estadio_listo(): return   # v1.11
         if self._drop_especial(paths):   # v0.93: varios ELEMENTS o un JSON -> cada uno a su sitio
             self._soltar_archivos(paths)
             return
         file_path = paths[0]
+        if key == "background" and getattr(self, "modo_strips", False) and detectar_tipo(file_path) == BG_SMALL:
+            key = BG_SMALL   # v1.19: un BG SMALL soltado en Background va a su zona
         self.archivos_cargados[key] = file_path
         self.drop_labels[key].configure(text=f"Loaded:\n{os.path.basename(file_path)}", text_color="#2CC985")
         if key == "center_board":
@@ -2735,12 +2745,14 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
                 toco_anim = True
             else:
                 self.archivos_cargados[tipo] = ruta
+                lbl = self.drop_labels.get(tipo)
                 if ruta:
-                    self.drop_labels[tipo].configure(text=f"Loaded:\n{os.path.basename(ruta)}", text_color="#2CC985")
+                    if lbl is not None:
+                        lbl.configure(text=f"Loaded:\n{os.path.basename(ruta)}", text_color="#2CC985")
                     if tipo == "center_board":
                         self.show_cb_var.set(True)
-                else:
-                    self.drop_labels[tipo].configure(text="Drop file here", text_color="gray")
+                elif lbl is not None:
+                    lbl.configure(text="Drop file here", text_color="gray")
             if ruta:
                 self.check_and_activate_logo_under(ruta)
             debug(f"Autoimport {tipo}: {ruta}")
@@ -3210,8 +3222,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             "background": files.get("background"), "center_board": files.get("center_board"),
             "static_logo": files.get("static_logo"),
             "anim_zone": anims[0] if anims else None, "anim_zones": list(anims) or [None],
+            "background_small": files.get("background_small"),   # v1.19
         }
-        for key in ("background", "center_board", "static_logo"):
+        for key in ("background", "center_board", "static_logo", "background_small"):
             ruta = self.archivos_cargados[key]
             if ruta:
                 self.drop_labels[key].configure(text=f"Loaded:\n{os.path.basename(ruta)}", text_color="#2CC985")

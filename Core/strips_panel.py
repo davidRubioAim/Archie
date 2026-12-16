@@ -11,6 +11,7 @@ Interfaz del modo STRIPS: se activa con el selector "System Files / Strips" de l
     seleccionados del trabajo, nombrados con su código.
   - Editor: los gaps se recalculan solos. Botón derecho sobre un ELEMENT: Delete / Duplicate / Freeze frame 0 /
     Add LOGO / Add ANIM / Replace with. Botón derecho sobre el fondo: Freeze BG frame 0 / Add LOGO / Add ANIM.
+    v1.19: USE BG SMALL (en los dos menús): fondo BG SMALL en el strip (automático si no cabe una ANIM completa).
     Selector de layouts alternativos y "Suggested layout".
   - Cola: "Add active job to Queue" y "Add ALL to Queue" -> Output\\<Estadio>\\<Estadio>_<código>_<campaña>.<ext>
 
@@ -48,6 +49,9 @@ C_MAGENTA = "#FF099A"   # magenta AIM (recuadro de la lupa)
 LUPA_W = 680            # ancho del cuadro flotante de la lupa (px)
 LUPA_H_MAX = 140        # alto máximo del strip dentro de la lupa (px)
 LUPA_TOLERANCIA = 12    # px alrededor de un strip en los que también salta la lupa
+VECINA_MAX = 1.0        # v1.18: strips TILE -> hasta una pantalla vecina entera a cada lado (fracción del strip)
+VECINA_MIN = 0.35       # v1.18: ... y como mínimo este tramo, aunque el strip tenga que verse más pequeño
+VECINA_OSCURO = 0.45    # v1.18: cuánto se oscurece la vecina
 
 PREVIEW_FRAME_H = 64   # alto al que se decodifican los vídeos para la vista general
 PREVIEW_FPS = 20       # pasos de la reproducción en la preview
@@ -68,7 +72,8 @@ class Trabajo:
         self.archivos = copy.deepcopy(archivos)
         self.campaign = campaign or ""
         self.medidas = None            # strips_motor.Medidas (se leen en segundo plano)
-        self.layouts = {}              # strip id -> {"items": [...], "bg_frozen": bool, "custom": bool}
+        self.layouts = {}              # strip id -> {"items": [...], "bg_frozen": bool, "custom": bool,
+        #                                             "bg_small": None | bool}  (v1.19: None = automático)
         self.undo, self.redo = [], []
         self.firma = None              # ELEMENTS con los que se calcularon los layouts
         self.sin_logos = False         # v1.14: No logos between anim zones
@@ -131,20 +136,28 @@ class StripsMode:
         self.filtro.pack(fill="x", padx=14, pady=(2, 4))
         self.filtro.bind("<KeyRelease>", lambda e: self._pintar_lista())
         # v1.14: las mismas casillas que en Manual Edit (System Files), por trabajo (estadio + campaña)
-        opc = ctk.CTkFrame(self.lista, fg_color="transparent")
-        opc.pack(fill="x", padx=14, pady=(0, 4))
+        # v1.18: en su propia tarjeta (JOB OPTIONS), separada de la lista de strips para no confundirlas con ellos
+        self.opciones = ctk.CTkFrame(app.left_panel, fg_color=app.c_white, corner_radius=10)
+        cab_opc = ctk.CTkFrame(self.opciones, fg_color="transparent")
+        cab_opc.pack(fill="x", padx=14, pady=(8, 2))
+        ctk.CTkLabel(cab_opc, text="JOB OPTIONS", font=app.font_t2, text_color=app.c_text_dark,
+                     anchor="w").pack(side="left")
+        ctk.CTkLabel(cab_opc, text="apply to every strip of the active job", font=ctk.CTkFont(size=10),
+                     text_color=app.c_text_muted).pack(side="left", padx=(8, 0))
+        opc = ctk.CTkFrame(self.opciones, fg_color=app.c_light_grey, corner_radius=6)
+        opc.pack(fill="x", padx=10, pady=(0, 10))
         self.sin_logos_var = ctk.BooleanVar(value=False)
         self.chk_sin_logos = ctk.CTkCheckBox(opc, text="No logos between anim zones", variable=self.sin_logos_var,
                                              command=self.on_sin_logos, checkbox_width=16, checkbox_height=16,
                                              font=ctk.CTkFont(size=11), fg_color=app.c_magenta,
                                              text_color=app.c_text_dark)
-        self.chk_sin_logos.pack(anchor="w", pady=(0, 2))
+        self.chk_sin_logos.pack(anchor="w", padx=8, pady=(6, 2))
         self.logo_encima_var = ctk.BooleanVar(value=False)
         self.chk_logo_encima = ctk.CTkCheckBox(opc, text="Logo under over Anim Zones", variable=self.logo_encima_var,
                                                command=self.on_logo_encima, checkbox_width=16, checkbox_height=16,
                                                font=ctk.CTkFont(size=11), fg_color=app.c_magenta,
                                                text_color=app.c_text_dark, state="disabled")
-        self.chk_logo_encima.pack(anchor="w")
+        self.chk_logo_encima.pack(anchor="w", padx=8, pady=(0, 6))
         self.scroll = ctk.CTkScrollableFrame(self.lista, fg_color="transparent")
         self.scroll.pack(fill="both", expand=True, padx=6, pady=(0, 4))
         ley = ctk.CTkFrame(self.lista, fg_color="transparent")
@@ -285,8 +298,11 @@ class StripsMode:
             pass
         # izquierda: STRIPS en lugar de MANUAL EDIT / AI ASSISTANT; sin Center Board ni ★
         app.tabs_container.pack_forget()
+        self.opciones.pack(fill="x", padx=5, pady=(5, 0))   # v1.18: casillas del trabajo, aparte
         self.lista.pack(fill="both", expand=True, padx=5, pady=(5, 0))
         app.cb_drop_col.grid_remove()
+        if getattr(app, "bg_small_drop_col", None) is not None:   # v1.19: BG SMALL en el hueco del Center Board
+            app.bg_small_drop_col.grid()
         app.btn_ref.grid_remove()
         app.btn_create_arch.configure(text="✨ Auto-distribute", command=self.auto_distribuir)
         app.btn_reset_arch.configure(command=self.reset)
@@ -319,7 +335,10 @@ class StripsMode:
         self.activo = False
         app.modo_strips = False
         self.lista.pack_forget()
+        self.opciones.pack_forget()
         app.tabs_container.pack(fill="both", expand=True, padx=5, pady=(5, 0))
+        if getattr(app, "bg_small_drop_col", None) is not None:
+            app.bg_small_drop_col.grid_remove()
         app.cb_drop_col.grid()
         app.btn_ref.grid()
         app.btn_create_arch.configure(text="✨ Create Architecture", command=app.on_create_architecture)
@@ -649,8 +668,9 @@ class StripsMode:
             "background": a.get("background"), "center_board": a.get("center_board"),
             "static_logo": a.get("static_logo"), "anim_zone": anims[0] if anims else None,
             "anim_zones": list(anims) or [None],
+            "background_small": a.get("background_small"),   # v1.19
         }
-        for key in ("background", "center_board", "static_logo"):
+        for key in ("background", "center_board", "static_logo", "background_small"):
             ruta = app.archivos_cargados[key]
             lbl = app.drop_labels.get(key)
             if lbl is None:
@@ -698,6 +718,9 @@ class StripsMode:
         self._recalcular(job)
         self._pintar_tabs()
         self._cargar_pendientes()
+        if (antes or {}).get("background_small") != job.archivos.get("background_small"):
+            self._pintar_lista()   # v1.19: el BG SMALL no cambia los layouts, solo el fondo y el chip
+            self.pintar()
 
     # ---------------------------------------------------------------- resto de pestañas
     @staticmethod
@@ -811,6 +834,12 @@ class StripsMode:
             job.layouts_importados = None
         self.aviso("" if med else "Couldn't read the ELEMENTS (check the files).", C_RED if not med else None)
         self._completar_layouts(job)
+        if getattr(job, "exportar_al_leer", False):   # v1.19: 💾 JSON pulsado mientras se leían los ELEMENTS
+            job.exportar_al_leer = False
+            if job is self.job:
+                self.app.after(0, self.exportar_json) if med is not None else self._fallo_json(
+                    "Couldn't read the ELEMENTS, so the JSON can't be exported.\n\nCheck that the files open "
+                    "(a file still copying to the NAS can't be read yet) and press 💾 JSON again.")
         if job is self.job:
             self._pintar_lista()
             self.pintar()
@@ -824,7 +853,7 @@ class StripsMode:
             if s["estado"] != ST_OK or s["id"] in job.layouts:
                 continue
             try:
-                items = sm.sugerido(int(s["width"]), int(s["height"]), job.medidas)
+                items = sm.sugerido(int(s["width"]), int(s["height"]), job.medidas, **self._tile_kw(job, s))
             except Exception as e:
                 log_error(f"Strips: layout de {s['label']}: {e}")
                 items = []
@@ -872,6 +901,15 @@ class StripsMode:
         job.logo_encima = bool(self.logo_encima_var.get())
         self.pintar()
 
+    def _tile_kw(self, job, s):
+        """v1.18: TILE (columna Tile = Y) y ANIM de partida para el motor. Si en un strip TILE no caben A / B
+        alternadas, cada pantalla TILE del estadio usa una ANIM: A, B, A... en el orden del sheet."""
+        if not s.get("tile"):
+            return {"tile": False, "src0": 0}
+        tiles = [x["id"] for x in self.strips_de(job.stadium) if x.get("tile") and x["estado"] == ST_OK]
+        idx = tiles.index(s["id"]) if s["id"] in tiles else 0
+        return {"tile": True, "src0": idx}
+
     def geo(self, job, s):
         lay = job.layouts.get(s["id"])
         if not lay or job.medidas is None:
@@ -899,8 +937,10 @@ class StripsMode:
         if not job or not s or job.medidas is None:
             return
         self._historia(job)
-        job.layouts[s["id"]] = {"items": sm.sugerido(int(s["width"]), int(s["height"]), job.medidas),
-                                "bg_frozen": job.layouts.get(s["id"], {}).get("bg_frozen", False), "custom": False}
+        job.layouts[s["id"]] = {"items": sm.sugerido(int(s["width"]), int(s["height"]), job.medidas,
+                                                     **self._tile_kw(job, s)),
+                                "bg_frozen": job.layouts.get(s["id"], {}).get("bg_frozen", False), "custom": False,
+                                "bg_small": job.layouts.get(s["id"], {}).get("bg_small")}   # v1.19
         self.aviso("")
         self.pintar()
 
@@ -957,7 +997,8 @@ class StripsMode:
         job = self.job
         lay = job.layouts.get(s["id"])
         try:
-            nuevo = fn(int(s["width"]), int(s["height"]), lay["items"], *args, job.medidas, s["label"])
+            nuevo = fn(int(s["width"]), int(s["height"]), lay["items"], *args, job.medidas, s["label"],
+                       tile=bool(s.get("tile")))
         except sm.StripsError as e:
             self.aviso(f"⚠ {e}", C_YELLOW)
             return
@@ -983,6 +1024,36 @@ class StripsMode:
         lay["bg_frozen"] = not lay.get("bg_frozen", False)
         self.pintar()
 
+    def usa_bg_small(self, job, s, lay=None):
+        """v1.19: ¿el strip s usa el BG SMALL? (automático o elegido a mano en su layout)."""
+        lay = lay if lay is not None else (job.layouts.get(s["id"]) or {}) if job else {}
+        return bool(job) and sm.usa_bg_small(s, job.medidas, job.archivos, lay.get("bg_small"))
+
+    def _archivos_strip(self, job_medidas, archivos, s, lay):
+        """v1.19: los ELEMENTS que pinta el strip (con BG SMALL, como fondo)."""
+        return sm.archivos_strip(s, job_medidas, archivos, (lay or {}).get("bg_small"))
+
+    def _toggle_bg_small(self, s):
+        """v1.19: USE BG SMALL. Invierte lo que se ve ahora (sea automático o manual) y lo deja fijado a mano."""
+        job = self.job
+        if not job or not job.archivos.get(sm.BG_SMALL):
+            return
+        self._historia(job)
+        lay = job.layouts[s["id"]]
+        lay["bg_small"] = not self.usa_bg_small(job, s, lay)
+        self._pintar_lista()
+        self.pintar()
+
+    def _item_bg_small(self, m, s, lay):
+        """v1.19: entrada USE BG SMALL del menú (deshabilitada si la campaña no tiene BG SMALL)."""
+        job = self.job
+        hay = bool(job and job.archivos.get(sm.BG_SMALL))
+        activo = hay and self.usa_bg_small(job, s, lay)
+        modo = "" if not hay else (" (auto)" if lay.get("bg_small") is None else " (manual)")
+        m.add_command(label=("✓ " if activo else "") + "▭  USE BG SMALL" + modo
+                            + ("" if hay else "  ·  no BG SMALL file"),
+                      command=lambda: self._toggle_bg_small(s), state="normal" if hay else "disabled")
+
     def _menu(self, event, s, x_strip):
         job = self.job
         if not job or not s or s["id"] not in job.layouts or job.medidas is None:
@@ -1005,6 +1076,7 @@ class StripsMode:
                                   command=lambda: self._congelar(s, i))
             m.add_command(label=("✓ " if lay.get("bg_frozen") else "") + "❄  Freeze BG frame 0",
                           command=lambda: self._congelar_bg(s))
+            self._item_bg_small(m, s, lay)   # v1.19
             m.add_command(label="Logos between ANIMs: use the Layout menu", state="disabled")
         elif i is not None:
             it = lay["items"][i]
@@ -1033,6 +1105,7 @@ class StripsMode:
             m.add_separator()
             m.add_command(label=("✓ " if lay.get("bg_frozen") else "") + "❄  Freeze BG frame 0",
                           command=lambda: self._congelar_bg(s))
+            self._item_bg_small(m, s, lay)   # v1.19
             m.add_separator()
             m.add_command(label="＋  Add LOGO here", command=lambda: self._editar(s, self._add_logo, pos))
             m.add_command(label="＋  Add ANIM here", command=lambda: self._editar(s, self._add_anim, pos))
@@ -1044,16 +1117,16 @@ class StripsMode:
             m.grab_release()
 
     @staticmethod
-    def _add_logo(w, h, items, i, medidas, label):
-        return sm.anadir(w, h, items, i, sm.LOGO, medidas, label)
+    def _add_logo(w, h, items, i, medidas, label, tile=False):
+        return sm.anadir(w, h, items, i, sm.LOGO, medidas, label, tile=tile)
 
     @staticmethod
-    def _add_anim(w, h, items, i, medidas, label):
-        return sm.anadir(w, h, items, i, sm.ANIM, medidas, label)
+    def _add_anim(w, h, items, i, medidas, label, tile=False):
+        return sm.anadir(w, h, items, i, sm.ANIM, medidas, label, tile=tile)
 
     @staticmethod
-    def _repl(w, h, items, i, tipo, src, medidas, label):
-        return sm.reemplazar(w, h, items, i, tipo, medidas, label, src=src)
+    def _repl(w, h, items, i, tipo, src, medidas, label, tile=False):
+        return sm.reemplazar(w, h, items, i, tipo, medidas, label, src=src, tile=tile)
 
     def _fila_en(self, event):
         y = self.canvas.canvasy(event.y)
@@ -1182,6 +1255,12 @@ class StripsMode:
                 ctk.CTkLabel(fila, text="4:4:4 → rename .mp4", font=ctk.CTkFont(size=9, weight="bold"),
                              text_color="white", fg_color="#2F80ED", corner_radius=6, height=16
                              ).pack(side="right", padx=2)
+            if ok and job and s["id"] in job.layouts and self.usa_bg_small(job, s):   # v1.19
+                ctk.CTkLabel(fila, text="BG SMALL", font=ctk.CTkFont(size=9, weight="bold"), text_color="white",
+                             fg_color="#6C5CE7", corner_radius=6, height=16).pack(side="right", padx=2)
+            if s.get("tile"):   # v1.18: se repite contigua por el estadio
+                ctk.CTkLabel(fila, text="TILE", font=ctk.CTkFont(size=9, weight="bold"), text_color="white",
+                             fg_color="#2F80ED", corner_radius=6, height=16).pack(side="right", padx=2)
             chip = None
             if s["estado"] == ST_TOO_TALL:
                 chip = ("HEIGHT > 288", "#C0392B")
@@ -1189,6 +1268,8 @@ class StripsMode:
                 geo = self.geo(job, s)
                 if geo and geo["fit"]:
                     chip = ("REVIEW", "#E0A400")
+                elif s.get("tile") and _gap_justo(geo, int(s["height"])):
+                    chip = ("TIGHT GAP", "#E0A400")
             if chip:
                 ctk.CTkLabel(fila, text=chip[0], font=ctk.CTkFont(size=9, weight="bold"), text_color="white",
                              fg_color=chip[1], corner_radius=6, height=16).pack(side="right", padx=2)
@@ -1298,9 +1379,9 @@ class StripsMode:
         # selector de layouts del strip activo
         if s_ed:
             W, H = int(s_ed["width"]), int(s_ed["height"])
-            self._cands = sm.candidatos(W, H, job.medidas)
+            self._cands = sm.candidatos(W, H, job.medidas, **self._tile_kw(job, s_ed))
             lay = job.layouts.get(s_ed["id"]) or {}
-            actual = sm.etiqueta(lay.get("items") or [])
+            actual = sm.etiqueta(lay.get("items") or [], bool(s_ed.get("tile")))
             valores = [c[0] for c in self._cands]
             if lay.get("custom"):
                 actual = f"Custom · {actual}"
@@ -1309,6 +1390,8 @@ class StripsMode:
             self.layout_var.set(actual)
             geo = self.geo(job, s_ed)
             gap = f"gap {geo['gap']:.0f} px · margins {geo['gap'] / 2:.0f} px" if geo else ""
+            if s_ed.get("tile"):   # v1.18
+                gap = "⇆ TILE · " + gap + (" · ⚠ TIGHT GAP" if _gap_justo(geo, H) else "")
             self.lbl_layout.configure(text=f"Layout · {_recortar(s_ed.get('code') or s_ed['label'], 12)}:")
             r = self._remap(s_ed)   # v1.16
             remap = f"     {'⚠ REVIEW · ' if r['review'] else ''}{r['resumen']}" if r and r.get("resumen") else ""
@@ -1343,7 +1426,8 @@ class StripsMode:
     def _componer(self, gen, archivos, medidas, layouts, filas, s_ed, cw, t=0.0, encima=False):
         try:
             # pide en paralelo los frames de cada vídeo (BG y ANIMs) para este instante
-            for path in [archivos.get("background"), archivos.get("static_logo")] + list(archivos.get("anim_zones") or []):
+            for path in ([archivos.get("background"), archivos.get("static_logo"), archivos.get("background_small")]
+                         + list(archivos.get("anim_zones") or [])):
                 if path and is_video(path):
                     try:
                         FRAME_CACHE.request(path, self._t_preview(t), PREVIEW_FRAME_H)
@@ -1355,7 +1439,15 @@ class StripsMode:
                 if gen != self._gen:
                     return
                 W, H = int(s["width"]), int(s["height"])
+                tile = bool(s.get("tile")) and s["estado"] != ST_TOO_TALL
+                # v1.18: strips TILE -> tramo de la pantalla vecina a cada lado: todo el ancho libre que deje el strip
+                # (hasta una vecina entera), y como mínimo VECINA_MIN
                 esc = min(disp_w / float(W), 60.0 / H)
+                frac = 0.0
+                if tile:
+                    libre = (disp_w / (W * esc) - 1.0) / 2.0
+                    frac = min(VECINA_MAX, max(VECINA_MIN, libre))
+                    esc = min(disp_w / (1.0 + 2 * frac) / float(W), 60.0 / H)
                 if s["estado"] == ST_TOO_TALL:
                     res["filas"].append((s, None, esc, None))
                     continue
@@ -1365,10 +1457,14 @@ class StripsMode:
                 geo = sm.geometria(W, H, lay["items"], medidas)
                 dur = self._duracion(s)
                 ts = (t % dur) if dur else t      # cada strip en bucle sobre su propia duración
-                img = self._imagen_strip(W, H, geo, archivos, esc, marcas=res["sel"] == s["id"],
+                img = self._imagen_strip(W, H, geo, self._archivos_strip(medidas, archivos, s, lay), esc,
+                                         marcas=res["sel"] == s["id"],
                                          logo_under=self._logo_under(archivos),
                                          bg_frozen=lay.get("bg_frozen"), t=ts, encima=encima, spec=s)
-                res["filas"].append((s, img, esc, geo, lay))
+                pw = 0
+                if tile:
+                    img, pw = _con_vecinas(img, frac)
+                res["filas"].append((s, img, esc, geo, lay, pw))
             self.app.after(0, lambda: self._mostrar(gen, res))
         except Exception as e:
             log_error(f"Strips preview: {e}")
@@ -1487,7 +1583,10 @@ class StripsMode:
     def _remap(self, s, archivos=None):
         """v1.16: versión de duración de cada ELEMENT y factor para el strip s (None si no hay versiones)."""
         try:
-            return sm.remap_strip(s, archivos if archivos is not None else (self.job.archivos if self.job else {}))
+            if archivos is None:   # v1.19: con el fondo que usa el strip (BG o BG SMALL)
+                job = self.job
+                archivos = self._archivos_strip(job.medidas, job.archivos, s, job.layouts.get(s["id"])) if job else {}
+            return sm.remap_strip(s, archivos)
         except Exception as e:
             debug(f"Strips duraciones: {e}")
             return None
@@ -1531,10 +1630,19 @@ class StripsMode:
         if bg:
             try:
                 tile = self._frame(bg, h, 0.0 if bg_frozen else t * vel.get(bg, 1.0), alto).convert("RGB")
-                tw = max(1, int(round(tile.width * h / float(tile.height))))
-                tile = tile.resize((tw, h), Image.Resampling.BILINEAR)
-                for x in range(-(off % tw), w, tw):
-                    img.paste(tile, (x, 0))
+                if archivos.get(sm.BG_FIT) == "comp":
+                    # v1.19b · BG SMALL: FIT TO COMP -> una copia al ancho y alto del strip (squeeze / stretch en X).
+                    # Con recorte (lupa) solo el tramo visible de la imagen.
+                    full_w = max(1.0, W * esc)
+                    sx0 = tile.width * off / full_w
+                    sx1 = tile.width * (off + w) / full_w
+                    pieza = tile.crop((int(sx0), 0, max(int(sx0) + 1, int(math.ceil(sx1))), tile.height))
+                    img.paste(pieza.resize((w, h), Image.Resampling.BILINEAR), (0, 0))
+                else:
+                    tw = max(1, int(round(tile.width * h / float(tile.height))))
+                    tile = tile.resize((tw, h), Image.Resampling.BILINEAR)
+                    for x in range(-(off % tw), w, tw):
+                        img.paste(tile, (x, 0))
             except Exception as e:
                 debug(f"Strips preview BG: {e}")
         anims = [a for a in (archivos.get("anim_zones") or []) if a]
@@ -1596,10 +1704,14 @@ class StripsMode:
                                fill=col_cod, font=("Figtree", 10, "bold"))
             extra = []
             if not rojo:
+                if s.get("tile"):
+                    extra.append("⇆ TILE" + (" · ⚠ TIGHT GAP" if _gap_justo(geo, H) else ""))
                 if geo and geo.get("fit"):
                     extra.append("⚠ fitted to width · REVIEW")
                 if resto and resto[0].get("bg_frozen"):
                     extra.append("❄ BG")
+                if resto and self.usa_bg_small(self.job, s, resto[0]):   # v1.19
+                    extra.append("BG SMALL" + ("" if resto[0].get("bg_small") is None else " (manual)"))
                 r = self._remap(s)   # v1.16: versión de duración y factor ("ANIM A 10 s ×1.25 → 8 s")
                 if r and r.get("resumen"):
                     extra.append(("⚠ REVIEW · " if r["review"] else "⏱ ") + r["resumen"])
@@ -1621,10 +1733,17 @@ class StripsMode:
                 ph = ImageTk.PhotoImage(img)
                 fotos.append(ph)
                 c.create_image(x0, y, image=ph, anchor="nw")
+                # v1.18: strip TILE -> la imagen lleva un tramo de la vecina a cada lado (pw px); el strip va en medio
+                pw = resto[1] if len(resto) > 1 else 0
+                ancho = img.width - 2 * pw
+                if pw:
+                    for xs in (x0 + pw, x0 + pw + ancho):
+                        c.create_line(xs, y - 3, xs, y + img.height + 3, fill="#6F8BFF", dash=(2, 2))
+                    x0 += pw
                 if resto:
-                    self._zonas_lupa.append((x0, y, img.width, img.height, s, esc, geo, resto[0]))
+                    self._zonas_lupa.append((x0, y, ancho, img.height, s, esc, geo, resto[0]))
                 if sel:
-                    c.create_rectangle(x0 - 3, y - 3, x0 + img.width + 2, y + img.height + 2, outline="#FFFFFF",
+                    c.create_rectangle(x0 - 3, y - 3, x0 + ancho + 2, y + img.height + 2, outline="#FFFFFF",
                                        width=2)
                 congelados = [el for el in (geo or {}).get("elementos", []) if el.get("frozen")]
                 for el in congelados:
@@ -1693,7 +1812,7 @@ class StripsMode:
         cx = min(max(0.0, self._lupa_pos[0] - x0), w_img) / esc   # px del strip bajo el cursor
         a = int(round(min(max(0.0, cx - ancho_strip / 2.0), W - ancho_strip)))
         b = int(round(a + ancho_strip))
-        args = (W, H, geo, copy.deepcopy(job.archivos), esc_z)
+        args = (W, H, geo, self._archivos_strip(job.medidas, copy.deepcopy(job.archivos), s, lay), esc_z)
         kw = {"bg_frozen": lay.get("bg_frozen"), "t": self.t, "recorte": (a, b),
               "logo_under": self._logo_under(job.archivos) or sm.es_under(lay.get("items") or []),
               "encima": self._encima(job), "spec": s}
@@ -1756,7 +1875,9 @@ class StripsMode:
         if not job:
             return
         firma = tuple(sorted(s["id"] for s in self.strips_de(job.stadium)
-                             if s["estado"] == ST_OK and (self.geo(job, s) or {}).get("fit")))
+                             if s["estado"] == ST_OK and ((self.geo(job, s) or {}).get("fit")
+                                                          or (s.get("tile") and _gap_justo(self.geo(job, s),
+                                                                                            int(s["height"]))))))
         if firma != getattr(self, "_firma_amarillos", None):
             self._firma_amarillos = firma
             self._pintar_lista()
@@ -1772,26 +1893,54 @@ class StripsMode:
                             logo_under=self._logo_under(job.archivos),
                             version=getattr(self.app, "current_version_str", ""))
 
-    def exportar_json(self):
-        """💾 JSON: el del trabajo activo, en la carpeta de salida del estadio (donde van sus renders)."""
+    def exportar_json(self, abrir=True):
+        """💾 JSON: el del trabajo activo, en la carpeta de salida del estadio (donde van sus renders).
+        v1.19: si los ELEMENTS aún se están leyendo (o su lectura falló) se vuelven a leer y el JSON se exporta en
+        cuanto estén; cualquier motivo para no exportar sale en una ventana (antes solo en la línea de avisos, fácil
+        de no ver, y parecía que el botón no hacía nada). Al terminar se abre la carpeta, como Generate AE Import."""
         self._guardar_media()
         job = self.job
         if not job or not job.stadium:
-            return self.aviso("Select a stadium first.", C_RED)
+            return self._fallo_json("Select a stadium first.")
         if job.medidas is None:
-            return self.aviso("Load the ELEMENTS first (the layouts need them).", C_RED)
+            if not self._tiene_elements(job.archivos):
+                return self._fallo_json("Load the ELEMENTS first (the layouts need them).")
+            job.exportar_al_leer = True
+            self._recalcular(job)   # mismos ELEMENTS sin medidas -> se vuelven a leer
+            if job.medidas is None:
+                self.aviso("💾 Reading the ELEMENTS… the JSON will be exported as soon as they are ready.", "#DDDDDD")
+                return None
+            job.exportar_al_leer = False
         try:
             doc = self._doc_trabajo(job)
             if not doc["strips"]:
-                return self.aviso("No strips selected.", C_YELLOW)
+                return self._fallo_json("No strips selected: tick the strips to export in the STRIPS list.")
             carpeta = os.path.join(self.app.output_path_var.get(), nombre_archivo(job.stadium))
             path = sj.escribir(doc, carpeta)
+            if not os.path.isfile(path):
+                raise OSError(f"the file was not created: {path}")
         except Exception as e:
             log_error(f"Strips: export JSON: {e}")
-            return self.aviso(f"Couldn't export the JSON: {e}", C_RED)
+            return self._fallo_json(f"Couldn't export the JSON:\n\n{e}")
         self.aviso(f"💾 JSON exported ({len(doc['strips'])} strips): {path}", "#2CC985")
         debug(f"[Strips] JSON exportado: {path}")
+        if abrir:
+            self._abrir_carpeta(os.path.dirname(path))
         return path
+
+    def _fallo_json(self, texto):
+        from tkinter import messagebox
+        self.aviso("💾 " + texto.replace("\n\n", " "), C_RED)
+        messagebox.showwarning("Export JSON", texto, parent=self.app)
+        return None
+
+    @staticmethod
+    def _abrir_carpeta(carpeta):
+        try:
+            if os.name == "nt":
+                os.startfile(carpeta)
+        except Exception as e:
+            debug(f"[Strips] no se pudo abrir {carpeta}: {e}")
 
     def importar_json(self, path=None):
         from tkinter import filedialog, messagebox
@@ -1845,7 +1994,7 @@ class StripsMode:
         anims = [a for a in (ruta(x) for x in (f.get("anim_zones") or [])) if a]
         archivos = {"background": ruta(f.get("background")), "center_board": ruta(f.get("center_board")),
                     "static_logo": ruta(f.get("static_logo")), "anim_zone": anims[0] if anims else None,
-                    "anim_zones": anims or [None]}
+                    "anim_zones": anims or [None], "background_small": ruta(f.get("background_small"))}
         self.parar()
         self._guardar_media()
         # misma pestaña (estadio + campaña) si ya está abierta: se sustituye; si no, una nueva
@@ -1910,7 +2059,7 @@ class StripsMode:
                 en_cola.append(s)
                 datos = sm.datos_render(s, lay["items"], job.medidas, job.archivos, lay.get("bg_frozen", False),
                                         logo_under=self._logo_under(job.archivos) or sm.es_under(lay["items"]),
-                                        logo_encima=self._encima(job))
+                                        logo_encima=self._encima(job), bg_small=lay.get("bg_small"))
                 nombre = f"{est_tag}_{s['file_tag']}_{campana}{s['ext']}"
                 json_path = self._json_temporal(datos, nombre)
                 info = f"{s['width']}x{s['height']} · {s['duration']}s · {s['fps']}fps · {s['codec_desc']}"
@@ -1972,6 +2121,27 @@ def _texto_fila(s):
     if s["group"] and t.startswith(s["group"] + " - "):
         t = t[len(s["group"]) + 3:]
     return t if len(t) <= 52 else t[:50] + "…"
+
+
+def _con_vecinas(img, frac=VECINA_MAX):
+    """v1.18: strip TILE con un tramo atenuado de la pantalla vecina a cada lado (el final del strip a la
+    izquierda y su principio a la derecha), para ver cómo queda la unión. -> (imagen, px de cada tramo)."""
+    w, h = img.size
+    pw = max(1, min(w, int(round(w * frac))))
+    negro = Image.new("RGB", (pw, h), "#000000")
+    izq = Image.blend(img.crop((w - pw, 0, w, h)).convert("RGB"), negro, VECINA_OSCURO)
+    der = Image.blend(img.crop((0, 0, pw, h)).convert("RGB"), negro, VECINA_OSCURO)
+    out = Image.new("RGB", (w + 2 * pw, h), C_BG)
+    out.paste(izq, (0, 0))
+    out.paste(img, (pw, 0))
+    out.paste(der, (pw + w, 0))
+    return out, pw
+
+
+def _gap_justo(geo, h):
+    """v1.18: strip TILE en el que se bajó el gap mínimo para que quepa L+A."""
+    return bool(geo and geo.get("elementos") and len(geo["elementos"]) > 1 and not sm.es_mega(geo["elementos"])
+                and not sm.es_under(geo["elementos"]) and geo["gap"] < sm.gap_minimo(h) - 1e-6)
 
 
 def _recortar(t, n):

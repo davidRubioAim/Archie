@@ -1,0 +1,222 @@
+{
+    "proyecto": "AE_EXPORT",
+    "dimensiones_globales": {
+        "width": 39456,
+        "height": 144
+    },
+    "archivos_fuente": {
+        "background": "//192.168.110.242/Motion Team/Brands/FEDEX/UEFA-FDEX-260401/Output/Elements/SO_FedEx_C2_Van/UEFA-FDEX-260401_C2_Van_BACKGROUND.mov",
+        "center_board": null,
+        "static_logo": "\\\\192.168.110.242\\Motion Team\\Brands\\FEDEX\\UEFA-FDEX-260401\\Output\\Elements\\SO_FedEx_C2_Van\\UEFA-FDEX-260401_C2_Van_LOGO_FIXED.mov",
+        "anim_zone": "\\\\192.168.110.242\\Motion Team\\Brands\\FEDEX\\UEFA-FDEX-260401\\Output\\Elements\\SO_FedEx_C2_Van\\UEFA-FDEX-260401_C2_Van_ANIM_ZONE.mov",
+        "anim_zones": [
+            "\\\\192.168.110.242\\Motion Team\\Brands\\FEDEX\\UEFA-FDEX-260401\\Output\\Elements\\SO_FedEx_C2_Van\\UEFA-FDEX-260401_C2_Van_ANIM_ZONE.mov"
+        ]
+    },
+    "zonas": {
+        "ZONA_1": {
+            "x_inicio": 0,
+            "width": 11232,
+            "elementos": [
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 560
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 1620
+                },
+                {
+                    "anim_idx": 0,
+                    "tipo": "anim_zone",
+                    "width": 2125,
+                    "x_absoluta": 2681
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 5249
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 6281
+                },
+                {
+                    "anim_idx": 3,
+                    "tipo": "anim_zone",
+                    "width": 2125,
+                    "x_absoluta": 7486
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 10172
+                }
+            ]
+        },
+        "ZONA_2": {
+            "x_inicio": 11232,
+            "width": 7536,
+            "elementos": [
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 11738
+                },
+                {
+                    "is_fill": true,
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 12744
+                },
+                {
+                    "anim_idx": 5,
+                    "tipo": "anim_zone",
+                    "width": 2500,
+                    "x_absoluta": 13750
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 16756
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 17762
+                }
+            ]
+        },
+        "ZONA_3": {
+            "x_inicio": 18768,
+            "width": 1920,
+            "elementos": [
+                {
+                    "tipo": "center_board",
+                    "width": 1920,
+                    "x_absoluta": 18768
+                }
+            ]
+        },
+        "ZONA_4": {
+            "x_inicio": 20688,
+            "width": 7536,
+            "elementos": [
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 21194
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 22200
+                },
+                {
+                    "anim_idx": 7,
+                    "tipo": "anim_zone",
+                    "width": 2500,
+                    "x_absoluta": 23206
+                },
+                {
+                    "is_fill": true,
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 26212
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 27218
+                }
+            ]
+        },
+        "ZONA_5": {
+            "x_inicio": 28224,
+            "width": 11232,
+            "elementos": [
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 28784
+                },
+                {
+                    "anim_idx": 10,
+                    "tipo": "anim_zone",
+                    "width": 2125,
+                    "x_absoluta": 29845
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 32675
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 33707
+                },
+                {
+                    "anim_idx": 11,
+                    "tipo": "anim_zone",
+                    "width": 2125,
+                    "x_absoluta": 34650
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 37336
+                },
+                {
+                    "tipo": "static_logo",
+                    "width": 500,
+                    "x_absoluta": 38396
+                }
+            ]
+        }
+    },
+    "warnings": [],
+    "manual": true,
+    "config": {
+        "stretch_limit": 15.0,
+        "squash_logos": false,
+        "stretch_fit_per": false,
+        "qty_goal": 1,
+        "qty_corner": 1,
+        "qty_cb": 1,
+        "qty_tl": 1,
+        "gl_offset": 0.0,
+        "corner_logo": false,
+        "hide_extreme_edges": false,
+        "logo_under": false,
+        "qty_gl_under": 1,
+        "qty_tl_under": 1,
+        "show_cb": true,
+        "amplify": false,
+        "max_anim_gl": 0,
+        "max_anim_tl": 0,
+        "invert_order": false,
+        "edge_case": null,
+        "margin_tl": 20,
+        "under_hotspots": false,
+        "even_spacing": true
+    },
+    "fps": 60,
+    "system_file": {
+        "width": 3840,
+        "height": 2160,
+        "offset": {
+            "x": 0,
+            "y": 0
+        },
+        "mask": {
+            "x": 3744,
+            "y": 0,
+            "width": 96,
+            "height": 2160
+        }
+    }
+}

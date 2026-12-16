@@ -3,7 +3,10 @@ strips_loader.py (v1.12, modo STRIPS)
 Carga los strips de la pestaña MASTER ATLAS (Strips) de la hoja máster (Atlas Venue Specs).
 
 Columnas: A Club Name (celdas combinadas: una fila vacía hereda el estadio de la anterior), B Display,
-E Duration (s), F FPS, G Width, H Height, I Codec, J Format. C/D (Preset) no se usan.
+E Duration (s), F FPS, G Width, H Height, I Codec, J Format, K Tile (v1.18). C/D (Preset) no se usan.
+
+v1.18 · Tile (Y/N): "Y" = pantalla que se repite contigua por todo el estadio ([L+A]+[L+A]+...). Vacío o
+cualquier otra cosa = N. El motor (strips_motor) la distribuye como unidad periódica.
 
 Cada fila es un entregable distinto (también las "- N repetitions").
 Estado de cada strip:
@@ -194,7 +197,13 @@ def _columnas(header):
         "height": idx("height", defecto=7),
         "codec": idx("codec", defecto=8),
         "format": idx("format", defecto=9),
+        "tile": idx("tile", "tileable", defecto=None),   # v1.18: sin columna -> N
     }
+
+
+def es_tile(valor):
+    """v1.18: 'y' / 'yes' / 'si' / 'true' / '1' -> True. Vacío o cualquier otra cosa -> False (N)."""
+    return _norm(valor) in ("y", "yes", "s", "si", "sí", "true", "1", "x")
 
 
 def parse_rows(rows):
@@ -244,6 +253,7 @@ def parse_rows(rows):
             "code": codigo_display(display), "reps": repeticiones(display), "prefix": _prefijo(display),
             **spec, "codec": codec, "ext": ext, "codec_desc": desc,
             "estado": estado, "faltan": faltan,
+            "tile": es_tile(celda(r, "tile")),   # v1.18
         })
     for nombre, strips in estadios.items():
         _asignar_grupos(strips)
@@ -342,4 +352,4 @@ if __name__ == "__main__":   # prueba: python Core\strips_loader.py
         print(f"\n{est}")
         for s in lista:
             extra = f"(missing: {', '.join(s['faltan'])})" if s["faltan"] else s["estado"]
-            print(f"  [{s['group'] or '-'}] {s['label']:<22} {s['width']}x{s['height']}  {s['codec_desc']:<26} {extra}")
+            print(f"  [{s['group'] or '-'}] {'T' if s.get('tile') else ' '} {s['label']:<22} {s['width']}x{s['height']}  {s['codec_desc']:<26} {extra}")

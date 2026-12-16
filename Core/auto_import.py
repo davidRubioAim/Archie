@@ -1,5 +1,6 @@
 import os
 import re
+import unicodedata
 
 from duraciones import representantes  # v1.16
 
@@ -7,12 +8,37 @@ from duraciones import representantes  # v1.16
 EXTENSIONES_ELEMENTS = (".mov",)
 
 # Clave de archivos_cargados -> zona destino. "anim_zone" = Zone A de Anim Zones.
-TIPOS = ("static_logo", "anim_zone", "background", "center_board")
+TIPOS = ("static_logo", "anim_zone", "background", "center_board", "background_small")
+# v1.19: BG SMALL (fondo para strips en los que no cabe una ANIM ZONE entera). Opcional: no hace falta para READY.
+BG_SMALL = "background_small"
+_BG_PALABRAS = ("BG", "BACKGROUND", "FONDO")
+_SMALL_PALABRAS = ("SMALL", "SM", "PEQUENO")
+_BG_SMALL_JUNTOS = {b + s for b in _BG_PALABRAS for s in _SMALL_PALABRAS} | {"SMALLBG", "SMALLBACKGROUND",
+                                                                             "SMALLFONDO"}
 
 
 def _tokens(nombre):
     """Palabras del nombre en mayúsculas, separando por cualquier cosa que no sea letra."""
     return re.findall(r"[A-Z]+", os.path.splitext(nombre)[0].upper())
+
+
+def _tokens_sin_acentos(nombre):
+    """Como _tokens, pero PEQUEÑO -> PEQUENO (la Ñ y los acentos no parten la palabra)."""
+    txt = unicodedata.normalize("NFKD", os.path.splitext(nombre)[0].upper())
+    txt = "".join(c for c in txt if not unicodedata.combining(c))
+    return re.findall(r"[A-Z]+", txt)
+
+
+def es_bg_small(nombre):
+    """v1.19: BG_SMALL, BG SMALL, BGSMALL, BACKGROUND_SMALL, SMALL_BG, BG_PEQUEÑO, FONDO_PEQUEÑO, FONDO_SMALL,
+    BG_SM... (mayúsculas o minúsculas, separados por _ - espacio, o juntos)."""
+    toks = _tokens_sin_acentos(os.path.basename(nombre))
+    if any(t in _BG_SMALL_JUNTOS for t in toks):
+        return True
+    for a, b in zip(toks, toks[1:]):
+        if (a in _BG_PALABRAS and b in _SMALL_PALABRAS) or (a == "SMALL" and b in _BG_PALABRAS):
+            return True
+    return False
 
 
 def detectar_tipo(file_path):
@@ -25,6 +51,8 @@ def detectar_tipo(file_path):
         return "static_logo"
     if any(t.startswith("ANIM") for t in toks):
         return "anim_zone"
+    if es_bg_small(file_path):   # v1.19: antes que BG (si no, BG + BG SMALL serían dos fondos "ambiguos")
+        return BG_SMALL
     if any(t == "BG" or t.startswith("BACK") or t.startswith("FONDO") for t in toks):
         return "background"
     juntos = "".join(toks)

@@ -12,6 +12,8 @@ Si se sueltan varios archivos o un .json sobre una drop zone concreta, también 
 v1.04: también se puede soltar una carpeta: sus ELEMENTS, o si solo tiene subcarpetas de versión
 (Elements\\NATIONAL, Elements\\REGIONAL...), los de la primera versión (lo que falte, p. ej. un BG compartido,
 se busca en la carpeta de arriba).
+v1.18: un .json de arquitectura se puede soltar sin haber elegido estadio (STEP 1): el estadio sale del JSON
+(archie.stadium) y se reproduce su arquitectura. Soltado en modo STRIPS, se pasa a System Files.
 """
 import os
 
@@ -21,7 +23,8 @@ from auto_import import detectar_tipo, anims_de_carpeta, carpeta_de_elements
 from duraciones import representantes  # v1.16
 from log_utils import debug
 
-NOMBRES = {"static_logo": "LOGO", "anim_zone": "ANIM", "background": "BG", "center_board": "CB"}
+NOMBRES = {"static_logo": "LOGO", "anim_zone": "ANIM", "background": "BG", "center_board": "CB",
+           "background_small": "BG SMALL"}   # v1.19
 
 
 class GlobalDropMixin:
@@ -42,6 +45,9 @@ class GlobalDropMixin:
         # v1.15: un JSON del modo STRIPS trae su estadio: se abre aunque aún no se haya elegido ninguno
         jsons = [p for p in paths if p and p.lower().endswith(".json")]
         if jsons and self._importar_si_strips(jsons[0]):
+            return getattr(event, "action", None)
+        if jsons:   # v1.18: un JSON de arquitectura trae su estadio (archie.stadium): se salta el STEP 1
+            self._soltar_archivos(paths)
             return getattr(event, "action", None)
         if not self.estadio_listo():   # v1.11: primero el estadio
             return getattr(event, "action", None)
@@ -69,10 +75,14 @@ class GlobalDropMixin:
         jsons = [p for p in paths if p.lower().endswith(".json")]
         if jsons and self._importar_si_strips(jsons[0]):   # v1.15: JSON del modo STRIPS (cambia a STRIPS)
             return
-        if jsons and getattr(self, "modo_strips", False):   # v1.12: los JSON de arquitectura son de System Files
-            messagebox.showinfo("Strips", "Architecture JSON files can only be imported in System Files mode.",
-                                parent=self)
-            return
+        if jsons and getattr(self, "modo_strips", False):   # v1.18: JSON de arquitectura en STRIPS -> System Files
+            from strips_panel import MODO_SYSTEM
+            self.mode_var.set(MODO_SYSTEM)
+            self.on_mode_change(MODO_SYSTEM)
+            if getattr(self, "modo_strips", False):
+                messagebox.showinfo("Strips", "Architecture JSON files can only be imported in System Files mode.",
+                                    parent=self)
+                return
         if jsons:
             if len(jsons) > 1 or len(jsons) != len(paths):
                 self.append_chat("Archie", f"📂 Several files dropped: importing only {os.path.basename(jsons[0])}.")
@@ -115,7 +125,8 @@ class GlobalDropMixin:
         # 2. Lo soltado manda
         for t, p in fijos.items():
             self.archivos_cargados[t] = p
-            self.drop_labels[t].configure(text=f"Loaded:\n{os.path.basename(p)}", text_color="#2CC985")
+            if t in self.drop_labels:   # v1.19: BG SMALL tiene zona propia (solo visible en STRIPS)
+                self.drop_labels[t].configure(text=f"Loaded:\n{os.path.basename(p)}", text_color="#2CC985")
             if t == "center_board":
                 self.show_cb_var.set(True)
         if not anims and not any(self.archivos_cargados.get("anim_zones") or []):
@@ -137,7 +148,7 @@ class GlobalDropMixin:
         self.trigger_update()
 
         a = self.archivos_cargados
-        cargados = [f"{NOMBRES[k]}: {os.path.basename(a[k])}" for k in ("static_logo", "background", "center_board") if a.get(k)]
+        cargados = [f"{NOMBRES[k]}: {os.path.basename(a[k])}" for k in ("static_logo", "background", "background_small", "center_board") if a.get(k)]
         cargados += [f"ANIM {chr(65 + i)}: {os.path.basename(p)}" for i, p in enumerate(a.get("anim_zones") or []) if p]
         msg = "📥 ELEMENTS loaded · " + " · ".join(cargados)
         if versiones and len(versiones[1]) > 1:

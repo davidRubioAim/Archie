@@ -253,7 +253,7 @@ def aplicar_documento(state, doc, path, root_actual):
     files = meta.get("files")
     if files:
         files = copy.deepcopy(files)
-        for k in ("background", "center_board", "static_logo", "anim_zone"):
+        for k in ("background", "center_board", "static_logo", "anim_zone", "background_small"):   # v1.19
             files[k] = remapear_raiz(files.get(k), root_actual)
         files["anim_zones"] = [remapear_raiz(a, root_actual) for a in files.get("anim_zones") or []] or [None]
         state.files = files

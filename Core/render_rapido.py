@@ -329,6 +329,8 @@ class _Escena:
             if es_video(bg):
                 dur, (sw, sh), _ = _info(bg)
                 bw = max(1, int(h * (sw / max(1, sh))))
+                if self.datos.get("bg_fit") == "comp":   # v1.19 STRIPS · BG SMALL: FIT TO COMP (squeeze en X)
+                    bw = max(1, int(x1 - x0))
                 f0 = _frame(bg, 0, bw, h, False)
                 moving = False
                 if dur > 0.1:
@@ -350,6 +352,8 @@ class _Escena:
             else:
                 pil_bg = Image.open(bg).convert("RGB")
                 bw = max(1, int(h * (pil_bg.width / max(1, pil_bg.height))))
+                if self.datos.get("bg_fit") == "comp":   # v1.19: FIT TO COMP
+                    bw = max(1, int(x1 - x0))
                 pil_bg = pil_bg.resize((bw, h), Image.Resampling.LANCZOS)
             if canvas is None:
                 canvas = Image.new("RGB", (self.w, self.h))

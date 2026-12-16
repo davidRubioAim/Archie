@@ -43,7 +43,9 @@ ELEMENTS_DEPTH = 3     # niveles de subcarpetas dentro de Elements
 IGNORAR_SUB = {"ARCHIE", "OLD", "ARCHIVE", "BACKUP", "TEMP", "TMP"}
 
 REQUIRED = ("anim_zone", "static_logo", "background")
-NOMBRES = {"anim_zone": "ANIM", "static_logo": "LOGO", "background": "BG", "center_board": "CB"}
+NOMBRES = {"anim_zone": "ANIM", "static_logo": "LOGO", "background": "BG", "center_board": "CB",
+           "background_small": "BG SMALL"}   # v1.19: BG SMALL es opcional (no está en REQUIRED)
+UNICOS = ("static_logo", "background", "center_board", "background_small")   # uno por campaña (varios -> review)
 
 # Estados de los ELEMENTS de una campaña
 ST_NO_NAS = "no_nas"            # NAS inaccesible
@@ -336,7 +338,7 @@ class NasIndex:
         except OSError:
             return info
 
-        por_tipo = {"anim_zone": [], "static_logo": [], "background": [], "center_board": []}
+        por_tipo = {"anim_zone": [], "static_logo": [], "background": [], "center_board": [], "background_small": []}
         for n in nombres:
             ruta = os.path.join(ed, n)
             if n.startswith(".") or not n.lower().endswith(EXTENSIONES_ELEMENTS) or not os.path.isfile(ruta):
@@ -352,9 +354,9 @@ class NasIndex:
 
         anims = por_tipo["anim_zone"]
         files = {"anim_zones": anims or [None], "anim_zone": anims[0] if anims else None,
-                 "static_logo": None, "background": None, "center_board": None}
+                 "static_logo": None, "background": None, "center_board": None, "background_small": None}
         ambiguous = []
-        for t in ("static_logo", "background", "center_board"):
+        for t in UNICOS:
             if len(por_tipo[t]) == 1:
                 files[t] = por_tipo[t][0]
             elif len(por_tipo[t]) > 1:

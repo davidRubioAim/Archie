@@ -14,9 +14,14 @@ Estructura:
               "config": {"no_logos_entre_anims", "logo_under_encima"}},
    "proyecto": "STRIPS", "fps", "config": {...}, "archivos_fuente": {...},
    "strips": [{"id", "code", "display", "label", "group", "width", "height", "duration", "fps", "codec",
-               "codec_desc", "ext", "state", "file", "gap", "fit",
-               "layout": {"items": [...], "bg_frozen", "custom"},        <- lo que restaura ARCHIE
-               "dimensiones_globales", "zonas": {"STRIP": {...}}, "config", "bg_frozen", "duracion_forzada"}]}
+               "codec_desc", "ext", "state", "file", "tile", "gap", "fit",
+               "layout": {"items": [...], "bg_frozen", "custom", "bg_small"},   <- lo que restaura ARCHIE
+               "dimensiones_globales", "zonas": {"STRIP": {...}}, "config", "bg_frozen", "bg_small",
+               "duracion_forzada"}]}
+
+v1.19 · BG SMALL: archivos "background_small" (opcional). Por strip, "bg_small" = si ese strip usa el BG SMALL como
+fondo (su "archivos_fuente"."background" ya es el BG SMALL); layout."bg_small" = lo guardado (null = automático).
+v1.19b · "bg_fit" por strip: "comp" (BG SMALL escalado al ancho y alto del strip) o "tile" (mosaico al alto del strip).
 """
 import copy
 import json
@@ -52,7 +57,13 @@ def _archivos(archivos):
     a = archivos or {}
     anims = [x for x in (a.get("anim_zones") or []) if x]
     return {"background": a.get("background"), "static_logo": a.get("static_logo"),
-            "center_board": a.get("center_board"), "anim_zones": anims, "anim_zone": anims[0] if anims else None}
+            "center_board": a.get("center_board"), "anim_zones": anims, "anim_zone": anims[0] if anims else None,
+            "background_small": a.get("background_small")}   # v1.19
+
+
+def _tri(v):
+    """v1.19: None (automático) / True / False."""
+    return None if v is None else bool(v)
 
 
 def documento(stadium, campaign, archivos, specs, layouts, medidas, sin_logos=False, logo_encima=False,
@@ -68,7 +79,7 @@ def documento(stadium, campaign, archivos, specs, layouts, medidas, sin_logos=Fa
         items = lay.get("items") or []
         under = bool(logo_under) or sm.es_under(items)
         datos = sm.datos_render(s, items, medidas, files, lay.get("bg_frozen", False), logo_under=under,
-                                logo_encima=logo_encima)
+                                logo_encima=logo_encima, bg_small=lay.get("bg_small"))
         geo = sm.geometria(int(s["width"]), int(s["height"]), items, medidas)
         strips.append({
             "id": s["id"], "code": s.get("code") or "", "display": s["display"], "label": s.get("label", ""),
@@ -77,11 +88,15 @@ def documento(stadium, campaign, archivos, specs, layouts, medidas, sin_logos=Fa
             "codec": s.get("codec"), "codec_desc": s.get("codec_desc", ""), "ext": s.get("ext", ""),
             "codec_sheet": s.get("codec_sheet") or s.get("codec"), "nota_codec": s.get("nota_codec", ""),
             "state": s.get("estado", ""), "file": nombre_render(stadium, s, campaign),
+            "tile": bool(s.get("tile")),   # v1.18: se repite contigua por el estadio (columna Tile = Y)
             "gap": round(float(geo["gap"]), 3), "fit": bool(geo["fit"]),
             "layout": {"items": copy.deepcopy(items), "bg_frozen": bool(lay.get("bg_frozen", False)),
-                       "custom": bool(lay.get("custom", False))},
+                       "custom": bool(lay.get("custom", False)),
+                       "bg_small": _tri(lay.get("bg_small"))},   # v1.19: null = automático
             "dimensiones_globales": datos["dimensiones_globales"], "zonas": datos["zonas"],
             "config": datos["config"], "bg_frozen": datos["bg_frozen"], "duracion_forzada": datos["duracion_forzada"],
+            "bg_small": bool(datos.get("bg_small")),   # v1.19: este strip usa el BG SMALL como fondo
+            "bg_fit": datos.get("bg_fit", "tile"),   # v1.19b: "comp" = fondo escalado al strip (FIT TO COMP), "tile" = mosaico
             # v1.16: versión de duración elegida para cada ELEMENT y su factor de tiempo (AE: stretch = 100 / factor)
             "archivos_fuente": datos["archivos_fuente"], "velocidad": datos.get("velocidad") or {},
             "remap": datos.get("remap"),
@@ -127,7 +142,8 @@ def restaurar(doc, specs_estadio):
         lay = st.get("layout") or {}
         layouts[spec["id"]] = {"items": copy.deepcopy(lay.get("items") or []),
                                "bg_frozen": bool(lay.get("bg_frozen", st.get("bg_frozen", False))),
-                               "custom": bool(lay.get("custom", True))}
+                               "custom": bool(lay.get("custom", True)),
+                               "bg_small": _tri(lay.get("bg_small"))}   # v1.19
         seleccion.add(spec["id"])
     cfg = archie.get("config") or {}
     top = doc.get("config") or {}

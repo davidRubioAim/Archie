@@ -26,7 +26,7 @@ import re
 
 from auto_import import detectar_tipo, EXTENSIONES_ELEMENTS, _tokens
 from duraciones import representantes  # v1.16
-from nas_campaigns import REQUIRED, ST_NO_NAS, ST_NOT_FOUND, ST_INCOMPLETE, ST_REVIEW, ST_READY, _isdir_timeout
+from nas_campaigns import REQUIRED, UNICOS, ST_NO_NAS, ST_NOT_FOUND, ST_INCOMPLETE, ST_REVIEW, ST_READY, _isdir_timeout
 
 ST_FOUND = "found"
 MAX_DEPTH = 3
@@ -85,7 +85,7 @@ def _listar(ed):
 
 
 def _clasificar(paths):
-    por_tipo = {"anim_zone": [], "static_logo": [], "background": [], "center_board": []}
+    por_tipo = {"anim_zone": [], "static_logo": [], "background": [], "center_board": [], "background_small": []}
     for p in sorted(paths, key=lambda x: os.path.basename(x).lower()):
         t = detectar_tipo(p)
         if t in por_tipo:
@@ -97,9 +97,9 @@ def _clasificar(paths):
 def _variante(key, por_tipo, carpeta):
     anims = por_tipo["anim_zone"]
     files = {"anim_zones": anims or [None], "anim_zone": anims[0] if anims else None,
-             "static_logo": None, "background": None, "center_board": None}
+             "static_logo": None, "background": None, "center_board": None, "background_small": None}
     ambiguous = []
-    for t in ("static_logo", "background", "center_board"):
+    for t in UNICOS:   # v1.19: + BG SMALL (opcional: si falta, la campaña no pasa a incomplete)
         if len(por_tipo[t]) == 1:
             files[t] = por_tipo[t][0]
         elif len(por_tipo[t]) > 1:
