@@ -506,6 +506,14 @@ def codecs_para(w, h):
     return codecs
 
 
+# v1.18: un MEGA STRIP mide solo ~112 px de alto: con el CTU de 64 de veryfast libx265 tiene 2 filas de CTU y no pasa
+# de ~2,5 hilos (63 s para 1200 frames de 30880x112). Con superfast (CTU 32 -> el doble de filas en paralelo) y 16
+# frame-threads tarda ~33 s con el mismo códec / perfil / bitrate CBR y SSIM 0.9997 contra el render anterior.
+# Para volver a lo de antes: X265_PRESET = "veryfast" y X265_PARAMS_EXTRA = "".
+X265_PRESET = "superfast"
+X265_PARAMS_EXTRA = "ctu=32:frame-threads=16"
+
+
 def _args_x265(w, h, bitrate=SYSTEM_BITRATE, bufsize=SYSTEM_BUFSIZE):
     """v1.15: H.265 CBR (mismos ajustes que strips_render: strict-cbr, VUI Rec.709 y tag hvc1)."""
     pix_fmt = "yuv444p" if (w % 2 or h % 2) else "yuv420p"   # 4:2:0 necesita medidas pares
@@ -513,8 +521,9 @@ def _args_x265(w, h, bitrate=SYSTEM_BITRATE, bufsize=SYSTEM_BUFSIZE):
     # El bsf hevc_metadata no acepta más de 16888 px de ancho ("pic_width_in_luma_samples out of range"): ahí el
     # VUI Rec.709 lo escribe libx265 con las -color_* (comprobado: hevc Main, yuv420p(tv, bt709)).
     bsf = BSF_HEVC_REC709 if max(w, h) <= HEVC_BSF_MAX_LADO else []
-    return ["-c:v", "libx265", "-preset", "veryfast", *rate,
-            "-x265-params", f"strict-cbr=1:vbv-maxrate={bitrate[:-1]}:vbv-bufsize={bufsize[:-1]}:log-level=error",
+    extra = f"{X265_PARAMS_EXTRA}:" if X265_PARAMS_EXTRA else ""
+    return ["-c:v", "libx265", "-preset", X265_PRESET, *rate,
+            "-x265-params", f"{extra}strict-cbr=1:vbv-maxrate={bitrate[:-1]}:vbv-bufsize={bufsize[:-1]}:log-level=error",
             "-vf", f"{VF_REC709},format={pix_fmt},{SETPARAMS_REC709}", *TAGS_REC709,
             *bsf, "-tag:v", "hvc1", "-movflags", "+write_colr"]
 

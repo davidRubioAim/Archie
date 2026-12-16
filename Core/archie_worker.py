@@ -17,6 +17,7 @@ Configuración (Config/.env):
   ARCHIE_SHEET_URL=<URL /exec de la web app>
   ARCHIE_SHEET_SECRET=<clave que muestra el menú Archie ▸ Show worker key>
   (opcional) ARCHIE_WORKER_POLL_S=30 · ARCHIE_WORKER_CHECK_S=180 · ARCHIE_WORKER_TMP=<carpeta temporal local>
+             ARCHIE_WORKER_PARALLEL=3 (v1.18: renders a la vez)
 
 Uso:  python Core/archie_worker.py         (o Archie_Worker.bat)
       python Core/archie_worker.py --once  (una sola pasada, para probar)
@@ -28,6 +29,7 @@ import os
 import queue
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -76,6 +78,12 @@ STATE_FILE = os.path.join(CONFIG_DIR, "worker_state.json")
 LOG_DIR = os.path.join(MASTER_DIR, "logs")
 TMP_ROOT = os.getenv("ARCHIE_WORKER_TMP") or os.path.join(os.getenv("LOCALAPPDATA") or MASTER_DIR, "ArchieWorker")
 CHUNK = 8 * 1024 * 1024                                      # subida a Drive (múltiplo de 256 KB)
+# v1.18: renders a la vez (cada uno con su System File y su 3D Preview en procesos propios, también a la vez)
+try:
+    PARALLEL = max(1, int(os.getenv("ARCHIE_WORKER_PARALLEL") or 3))
+except ValueError:
+    PARALLEL = 3
+RENDER_JOB = os.path.join(CORE_DIR, "render_job.py")
 
 # Valores por defecto de la interfaz al abrir Archie (MegaStripApp.ui_defaults_campana)
 UI_DEFAULTS = {"margin": 20, "margin_tl": 20, "gl_offset": 0, "corner_logo": False, "logo_under": False,
@@ -308,6 +316,44 @@ def borrar_salidas_nas(carpeta, code):
     return n
 
 
+# ====================================================================== pasos pesados en procesos propios (v1.18)
+class RenderPasoError(RuntimeError):
+    """Fallo de un paso (System File / 3D Preview) en su proceso: el texto ya trae el tipo de error."""
+
+
+def ejecutar_paso(kind, json_path, out, progress=None, row=None, etiqueta_log=""):
+    """Lanza Core/render_job.py (system / preview) y espera. El progreso llega por stdout (@@PROG) y va a
+    `progress`; el resto de líneas (trazas [DEBUG] de render_rapido) al log. Devuelve los segundos del paso."""
+    cmd = [sys.executable, RENDER_JOB, kind, json_path, out]
+    if row:
+        cmd.append(str(row))
+    env = dict(os.environ, ARCHIE_DEBUG="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    t0 = time.perf_counter()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            cwd=BASE_DIR, env=env, creationflags=flags)
+    error, ultimas = None, []
+    for raw in proc.stdout:
+        line = raw.decode("utf-8", "replace").rstrip()
+        if line.startswith("@@PROG "):
+            if progress:
+                try:
+                    progress(float(line[7:]))
+                except ValueError:
+                    pass
+        elif line.startswith("@@ERR "):
+            error = line[6:]
+        elif line.startswith("@@DONE "):
+            pass
+        elif line.strip():
+            ultimas = (ultimas + [line.strip()])[-5:]
+            (log.warning if "[ERROR]" in line else log.debug)(f"  [{etiqueta_log or kind}] {line.strip()}")
+    proc.wait()
+    if proc.returncode != 0:
+        raise RenderPasoError(error or f"{kind} terminó con código {proc.returncode}: {' | '.join(ultimas)[-250:]}")
+    return time.perf_counter() - t0
+
+
 # ====================================================================== worker
 class Job:
     def __init__(self, stadium, code, variant=""):
@@ -343,7 +389,18 @@ class Worker:
         self._lista_estadios = None   # v1.03: última lista enviada al dropdown de la fila 3
         self.busy = threading.Event()
         self.wake = threading.Event()
-        self.rendering = None
+        # v1.18: varios renders a la vez (ARCHIE_WORKER_PARALLEL hilos render_loop)
+        self.activos = {}                       # key -> Job en curso
+        self.activos_lock = threading.Lock()
+        self.elements_lock = threading.Lock()   # self.elements lo usan el bucle principal y los hilos de render
+        self.prep_lock = threading.Lock()       # preparar la arquitectura (solver, NAS) de uno en uno: < 1 s
+        self.drive_lock = threading.Lock()      # drive_folder crea carpetas (busca o crea, sin lock en el .gs)
+
+    @property
+    def rendering(self):
+        """Compatibilidad: algún job en curso (o None)."""
+        with self.activos_lock:
+            return next(iter(self.activos.values()), None)
 
     # ------------------------------------------------------------ datos
     def cargar_estadios(self, force=False):
@@ -370,11 +427,20 @@ class Worker:
             log.warning(f"[ESTADIOS] No se pudo actualizar el dropdown de la hoja: {e}")
 
     def comprobar(self, code, force=False):
-        t, info = self.elements.get(code, (0, None))
+        with self.elements_lock:
+            t, info = self.elements.get(code, (0, None))
         if force or info is None or time.time() - t > CHECK_S:
             info = inspeccionar_variantes(self.nas, code)
-            self.elements[code] = (time.time(), info)
+            with self.elements_lock:
+                self.elements[code] = (time.time(), info)
         return info
+
+    def olvidar_elements(self, code=None):
+        with self.elements_lock:
+            if code is None:
+                self.elements.clear()
+            else:
+                self.elements.pop(code, None)
 
     def perfil(self, nombre):
         """Nombre del dropdown -> nombre del perfil ('Deportivo A Coruña - 1st'/'- 2nd' -> 'Deportivo A Coruña')."""
@@ -480,7 +546,7 @@ class Worker:
         data = self.bridge.call("poll")
         stadium_by_col = {s["col"]: s["name"] for s in data["stadiums"]}
         if data.get("recheck"):
-            self.elements.clear()
+            self.olvidar_elements()
             self.cargar_estadios(force=True)
         else:
             self.cargar_estadios()
@@ -504,7 +570,7 @@ class Worker:
 
         launch = data.get("launch")
         if launch and launch.get("id") != self.last_launch:
-            self.elements.clear()          # se vuelve a mirar el NAS antes de decidir
+            self.olvidar_elements()        # se vuelve a mirar el NAS antes de decidir
             self.lanzar(launch, stadium_by_col)
             self.last_launch = launch.get("id")
             self.bridge.call("ack_launch", id=launch.get("id"))
@@ -590,7 +656,7 @@ class Worker:
             self.store.quitar(stadium, code)
             with self.jobs_lock:
                 self.jobs = {k: j for k, j in self.jobs.items() if not (j.code == code and j.stadium == stadium)}
-            self.elements.pop(code, None)
+            self.olvidar_elements(code)
             log.info(f"[BORRAR] {req.get('by') or '?'}: {code} · {stadium} · {n_nas} archivo(s) del NAS, "
                      f"{n_drive} carpeta(s) de Drive a la papelera.")
 
@@ -621,11 +687,15 @@ class Worker:
 
     def status_text(self):
         hora = time.strftime("%H:%M")
-        job = self.rendering
-        if job:
+        with self.activos_lock:
+            jobs = list(self.activos.values())
+        if jobs:
             pend = self.q.qsize()
-            return f"● Archie online · rendering {job.label} ({int(job.pct * 100)}%)" + \
-                   (f" · {pend} queued" if pend else "") + f" · {hora}"
+            if len(jobs) == 1:
+                txt = f"rendering {jobs[0].label} ({int(jobs[0].pct * 100)}%)"
+            else:   # v1.18: varios a la vez
+                txt = f"rendering {len(jobs)}: " + ", ".join(f"{j.label} ({int(j.pct * 100)}%)" for j in jobs)
+            return f"● Archie online · {txt}" + (f" · {pend} queued" if pend else "") + f" · {hora}"
         return f"● Archie online · idle · {hora}"
 
     def run(self, once=False):
@@ -633,7 +703,9 @@ class Worker:
         hotspot_solver.configurar(CONFIG_DIR)
         self.cargar_estadios(force=True)
         self.nas.escanear()
-        threading.Thread(target=self.render_loop, daemon=True).start()
+        for i in range(PARALLEL):     # v1.18: varios renders a la vez
+            threading.Thread(target=self.render_loop, daemon=True, name=f"render{i + 1}").start()
+        log.info(f"[RENDER] {PARALLEL} render(s) a la vez (ARCHIE_WORKER_PARALLEL).")
         while True:
             t0 = time.time()
             try:
@@ -645,7 +717,9 @@ class Worker:
                 self.q.join()
                 self.ciclo()
                 return
-            espera = PAINT_BUSY_S if self.rendering or not self.q.empty() else POLL_S
+            with self.activos_lock:
+                ocupado = bool(self.activos)
+            espera = PAINT_BUSY_S if ocupado or not self.q.empty() else POLL_S
             self.wake.wait(max(1.0, espera - (time.time() - t0)))
             self.wake.clear()
 
@@ -653,7 +727,8 @@ class Worker:
     def render_loop(self):
         while True:
             job = self.q.get()
-            self.rendering = job
+            with self.activos_lock:
+                self.activos[job.key] = job
             job.status = "rendering"
             self.wake.set()
             try:
@@ -661,21 +736,27 @@ class Worker:
                 job.status, job.pct, job.step = "done", 1.0, "Done"
             except Exception as e:
                 job.status = "error"
-                job.error = f"{type(e).__name__}: {e}"[:300]
+                job.error = (str(e) if isinstance(e, RenderPasoError) else f"{type(e).__name__}: {e}")[:300]
                 log.error(f"[RENDER] {job.label} · {job.stadium}: {job.error}")
                 log.debug(traceback.format_exc())
             finally:
-                self.rendering = None
+                with self.activos_lock:
+                    self.activos.pop(job.key, None)
                 self.q.task_done()
                 self.wake.set()
 
     def render(self, job):
-        from renderizador import renderizar_system_file
-        from render_rapido import renderizar_preview_3d
-
         code, stadium, variant = job.code, job.stadium, job.variant
         perfil = self.stadiums[stadium]
         log.info(f"[RENDER] {job.label} · {stadium}")
+        etiqueta_job = f"{job.label} · {stadium}"
+        t_job = t_fase = time.perf_counter()
+
+        def fase(nombre):      # v1.18: duración de cada fase en el log, para poder medir
+            nonlocal t_fase
+            ahora = time.perf_counter()
+            log.info(f"[RENDER] {etiqueta_job} · fase {nombre}: {ahora - t_fase:.1f} s")
+            t_fase = ahora
 
         job.step = "Preparing architecture"
         info = self.comprobar(code, force=True)
@@ -685,24 +766,25 @@ class Worker:
         # Arquitectura guardada por estadio y versión: Output\Elements\Archie\<Estadio>[ - C1].json
         arch_name = f"{stadium} - {variant}" if variant else stadium
         sufijo_v = f"{variant}_" if variant else ""
-        state = cb.CampaignState(code)
-        state.files = copy.deepcopy(v["files"])
-        doc_prev, path_prev = cb.cargar(self.nas, code, arch_name)
-        if doc_prev:
-            cb.aplicar_documento(state, doc_prev, path_prev, self.nas.root)   # arquitectura guardada por el PM
-            log.info(f"  arquitectura guardada: {path_prev}")
-        else:
-            state.config, state.solver_msg = config_campana(perfil, stadium, state.files, UI_DEFAULTS)
-        datos = cb.construir_datos(perfil, state.files, state.config)
-        if not datos:
-            raise RuntimeError("the layout could not be calculated for this stadium")
-        doc = cb.documento(datos, state, None, stadium, VERSION)
-        if variant:
-            doc["archie"]["variant"] = variant
-        if not doc_prev:
-            cb.guardar(doc, self.nas, code, arch_name)  # como Export: queda para abrirla en Archie
+        with self.prep_lock:   # v1.18: el solver y el NAS de uno en uno (es < 1 s; evita estado compartido)
+            state = cb.CampaignState(code)
+            state.files = copy.deepcopy(v["files"])
+            doc_prev, path_prev = cb.cargar(self.nas, code, arch_name)
+            if doc_prev:
+                cb.aplicar_documento(state, doc_prev, path_prev, self.nas.root)   # arquitectura guardada por el PM
+                log.info(f"  arquitectura guardada: {path_prev}")
+            else:
+                state.config, state.solver_msg = config_campana(perfil, stadium, state.files, UI_DEFAULTS)
+            datos = cb.construir_datos(perfil, state.files, state.config)
+            if not datos:
+                raise RuntimeError("the layout could not be calculated for this stadium")
+            doc = cb.documento(datos, state, None, stadium, VERSION)
+            if variant:
+                doc["archie"]["variant"] = variant
+            if not doc_prev:
+                cb.guardar(doc, self.nas, code, arch_name)  # como Export: queda para abrirla en Archie
 
-        base = self.nas.carpeta(code)
+            base = self.nas.carpeta(code)
         if not base:
             raise RuntimeError("campaign folder not found on the NAS")
         nas_stadium = os.path.join(carpeta_bcsa(base), safe_name(stadium))
@@ -713,34 +795,73 @@ class Worker:
 
         json_path = os.path.join(tmp, cb.nombre_salida(code, stadium, sufijo_v + "ARCHIEtoAE", ".json"))
         cb._escribir(json_path, doc)
+        fase("arquitectura")
 
-        # Pasos y su peso en la barra: System File(s) 55 % · Preview 30 % · NAS 5 % · Drive 10 %
+        # v1.18: System File(s) y 3D Preview A LA VEZ, cada uno en su proceso (Core/render_job.py): el System File
+        # lo frena el encoder (ffmpeg) y la preview PIL/Python, así que se solapan bien.
+        # Barra: System File(s) 55 % (media de todos) · Preview 30 % · NAS 5 % · Drive 10 %
         sistemas = salidas_system(doc)   # v1.15: AMPLIFY (1st/2nd row), sectores del MEGA STRIP o uno solo
-        salidas = [json_path]
-        base_pct = 0.0
+        pasos = []                        # (kind, salida, row, nombre de la fase)
         for i, (sufijo, row) in enumerate(sistemas, 1):
             out = os.path.join(tmp, cb.nombre_salida(code, stadium, sufijo_v + sufijo, ".mp4"))
-            peso = 0.55 / len(sistemas)
-            job.step = f"Rendering System File{f' {i}/{len(sistemas)}' if len(sistemas) > 1 else ''}"
-            renderizar_system_file(json_path, out, progress_callback=self._prog(job, base_pct, peso),
-                                   row_target=row)
-            salidas.append(out)
-            base_pct += peso
+            pasos.append(("system", out, row, f"System File{f' {i}/{len(sistemas)}' if len(sistemas) > 1 else ''}"))
+        out_prev = os.path.join(tmp, cb.nombre_salida(code, stadium, sufijo_v + "3D_PREVIEW", ".mp4"))
+        pasos.append(("preview", out_prev, None, "3D Preview"))
 
-        job.step = "Rendering 3D Preview"
-        out = os.path.join(tmp, cb.nombre_salida(code, stadium, sufijo_v + "3D_PREVIEW", ".mp4"))
-        renderizar_preview_3d(json_path, out, progress_callback=self._prog(job, 0.55, 0.30))
-        salidas.append(out)
+        avance = [0.0] * len(pasos)
+        n_sys = len(sistemas)
+
+        def actualizar():
+            sys_pct = sum(avance[:n_sys]) / max(1, n_sys)
+            job.pct = 0.55 * sys_pct + 0.30 * avance[-1]
+
+        def prog(i):
+            def cb_(p):
+                avance[i] = max(0.0, min(1.0, float(p or 0)))
+                actualizar()
+            return cb_
+
+        resultados = [None] * len(pasos)
+
+        def lanzar(i):
+            kind, out, row, nombre = pasos[i]
+            try:
+                seg = ejecutar_paso(kind, json_path, out, progress=prog(i), row=row,
+                                    etiqueta_log=f"{job.label} {nombre}")
+                avance[i] = 1.0
+                actualizar()
+                resultados[i] = ("ok", seg)
+            except Exception as e:      # noqa: BLE001  el error del hijo se re-lanza abajo
+                resultados[i] = ("error", e)
+
+        job.step = "Rendering System File + 3D Preview"
+        hilos = [threading.Thread(target=lanzar, args=(i,), daemon=True, name=f"paso:{job.label}:{pasos[i][3]}")
+                 for i in range(len(pasos))]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        for (kind, out, row, nombre), (estado, valor) in zip(pasos, resultados):
+            if estado == "ok":
+                log.info(f"[RENDER] {etiqueta_job} · fase {nombre}: {valor:.1f} s (en paralelo)")
+        errores = [(p[3], r[1]) for p, r in zip(pasos, resultados) if r[0] == "error"]
+        if errores:
+            nombre, e = errores[0]
+            raise e if isinstance(e, RenderPasoError) else RenderPasoError(f"{nombre}: {type(e).__name__}: {e}")
+        fase("System File + 3D Preview (total)")
+        salidas = [json_path] + [p[1] for p in pasos]
 
         job.step, job.pct = "Copying to the NAS", 0.85
         os.makedirs(nas_dir, exist_ok=True)
         for p in salidas:
             shutil.copy2(p, os.path.join(nas_dir, os.path.basename(p)))
+        fase("copia al NAS")
 
         job.step, job.pct = "Uploading to Drive", 0.90
-        folder = self.bridge.call("drive_folder", code=code, stadium=stadium, sub=variant,
-                                  replace=[os.path.basename(p) for p in salidas])
-        token = self.bridge.call("token")["token"]
+        with self.drive_lock:   # v1.18: dos jobs del mismo código y estadio crearían la carpeta dos veces
+            folder = self.bridge.call("drive_folder", code=code, stadium=stadium, sub=variant,
+                                      replace=[os.path.basename(p) for p in salidas])
+            token = self.bridge.call("token")["token"]
         total = sum(os.path.getsize(p) for p in salidas) or 1
         hecho = 0
         for p in salidas:
@@ -748,11 +869,13 @@ class Worker:
             drive_upload(token, folder["id"], p,
                          progress=lambda f, h=hecho, t=tam: setattr(job, "pct", 0.90 + 0.10 * (h + f * t) / total))
             hecho += tam
+        fase("subida a Drive")
 
         self.store.set(stadium, code, {"link": folder["url"], "nas": nas_stadium,
                                        "at": time.strftime("%Y-%m-%d %H:%M")}, variant)
         shutil.rmtree(tmp, ignore_errors=True)
-        log.info(f"[RENDER] {job.label} · {stadium} entregado: {folder['url']}")
+        log.info(f"[RENDER] {job.label} · {stadium} entregado: {folder['url']} "
+                 f"({time.perf_counter() - t_job:.0f} s)")
 
     @staticmethod
     def _prog(job, base, peso):
