@@ -11,7 +11,7 @@ import importlib
 import hashlib
 
 
-LAUNCHER_VERSION = "v0.51"
+LAUNCHER_VERSION = "v0.52"
 FROZEN = getattr(sys, 'frozen', False)
 
 # v0.46: instalado como programa (Archie.exe sin consola). Misma ID que pone Core/app.py en su ventana: así Windows
@@ -35,9 +35,13 @@ os.makedirs(VERSIONS_DIR, exist_ok=True)
 GIST_URL = "https://gist.githubusercontent.com/davidRubioAim/e575bfbfceef3e187410ee5e6e494a1a/raw/version.json"
 DEFAULT_REPO = "davidRubioAim/Archie"
 
-# Python privado de Archie: solo se instala si el equipo no tiene un Python válido (3.10+ con tkinter).
+# Python privado de Archie: solo se instala si el equipo no tiene un Python compatible (3.10 a 3.13, con tkinter).
 # Instalación por usuario dentro de la carpeta de Archie: no pide administrador ni toca el PATH.
-PYTHON_VERSION = "3.12.10"
+# v0.52: 3.13. Un Python más nuevo (3.14, 3.15...) no vale aunque esté en el PATH: Pillow y compañía tardan meses en
+# publicar wheels de Windows para cada versión nueva, pip intenta compilarlas, falla y customtkinter no se instala.
+PYTHON_VERSION = "3.13.17"
+PY_MIN = (3, 10)
+PY_MAX = (3, 13)
 PYTHON_INSTALLER_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON_VERSION}-amd64.exe"
 RUNTIME_DIR = os.path.join(BASE_DIR, "runtime", "python")
 
@@ -414,17 +418,46 @@ def fail(msg):
         input("\n  Pulsa Enter para cerrar...")
     sys.exit(1)
 
-def _python_ok(cmd):
-    """True si cmd es un Python 3.10+ con tkinter (CustomTkinter lo necesita)."""
+def _python_version(cmd):
+    """(major, minor) de cmd si es un Python que arranca y trae tkinter; None si no."""
     try:
         r = subprocess.run(
-            cmd + ["-c", "import sys, tkinter; print('ARCHIE_OK' if sys.version_info >= (3, 10) else 'OLD')"],
-            capture_output=True, text=True, timeout=30,
+            cmd + ["-c", "import sys, tkinter; print('ARCHIE_PY', *sys.version_info[:2])"],
+            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        return "ARCHIE_OK" in r.stdout
+        for line in r.stdout.splitlines():
+            if line.startswith("ARCHIE_PY"):
+                _, major, minor = line.split()
+                return int(major), int(minor)
     except Exception:
-        return False
+        pass
+    return None
+
+
+def _py_launcher_paths():
+    """Rutas de los python.exe que conoce el lanzador "py" de Windows, de la versión más nueva a la más vieja."""
+    py = shutil.which("py")
+    if not py or "windowsapps" in py.lower():
+        return []
+    try:
+        r = subprocess.run([py, "--list-paths"], capture_output=True, text=True, timeout=20,
+                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        return []
+    import re
+    found = []
+    for line in r.stdout.splitlines():
+        m = re.search(r"-V:(\S+).*?([A-Za-z]:\\.*?python\.exe)", line, re.IGNORECASE)
+        if m and os.path.exists(m.group(2)):
+            found.append((_version_tuple(m.group(1)), m.group(2)))
+    return [exe for _, exe in sorted(found, reverse=True)]
+
+
+def _python_ok(cmd):
+    """True si cmd es un Python con tkinter dentro del rango que soportan las dependencias (PY_MIN..PY_MAX)."""
+    v = _python_version(cmd)
+    return v is not None and PY_MIN <= v <= PY_MAX
 
 def find_python():
     """Devuelve el comando del Python con el que se lanzará el Core, o None si no hay ninguno válido."""
@@ -434,24 +467,37 @@ def find_python():
     runtime_exe = os.path.join(RUNTIME_DIR, "python.exe")
     if os.path.exists(runtime_exe):
         candidates.append([runtime_exe])
-    for name, extra in (("python", []), ("py", ["-3"])):
-        path = shutil.which(name)
-        # El "python" de WindowsApps es el acceso directo a la Microsoft Store, no un Python real
-        if path and "windowsapps" not in path.lower():
-            candidates.append([path] + extra)
-    # Instalaciones normales de python.org que no están en el PATH (por usuario y para todos)
+    path = shutil.which("python")
+    # El "python" de WindowsApps es el acceso directo a la Microsoft Store, no un Python real
+    if path and "windowsapps" not in path.lower():
+        candidates.append([path])
+    # v0.52: con varios Python instalados (p. ej. 3.13 y 3.15), "py -3" da el más nuevo. Se le pide la lista de
+    # rutas y se prueban todas (no "py -3.13": el Python Install Manager podría ofrecerse a descargarlo y colgarse).
+    candidates.extend([exe] for exe in _py_launcher_paths())
+    # Instalaciones de python.org que no están en el PATH (por usuario, para todos y del Python Install Manager)
     import glob
     for pattern in (os.path.expandvars(r"%LOCALAPPDATA%\Programs\Python\Python3*\python.exe"),
-                    os.path.expandvars(r"%ProgramFiles%\Python3*\python.exe")):
-        for exe in sorted(glob.glob(pattern), reverse=True):
+                    os.path.expandvars(r"%ProgramFiles%\Python3*\python.exe"),
+                    os.path.expandvars(r"%LOCALAPPDATA%\Python\pythoncore-3.*\python.exe")):
+        for exe in sorted(glob.glob(pattern), key=lambda e: _version_tuple(os.path.basename(os.path.dirname(e))),
+                          reverse=True):
             candidates.append([exe])
+    descartados = []
     for cmd in candidates:
-        if _python_ok(cmd):
+        v = _python_version(cmd)
+        if v is not None and PY_MIN <= v <= PY_MAX:
+            print(f"  [OK] Python {v[0]}.{v[1]}: {' '.join(cmd)}")
             return cmd
+        if v is not None:
+            descartados.append(f"{v[0]}.{v[1]}")
+    if descartados:
+        print(f"  [*] Python del equipo no compatible ({', '.join(sorted(set(descartados)))}); "
+              f"Archie necesita {PY_MIN[0]}.{PY_MIN[1]} a {PY_MAX[0]}.{PY_MAX[1]}.")
     return None
 
 def install_private_python():
-    print(f"  [*] No se encontró Python en este equipo. Instalando Python {PYTHON_VERSION} solo para Archie...")
+    print(f"  [*] No hay un Python compatible en este equipo. Instalando Python {PYTHON_VERSION} solo para Archie...")
+    print("      (no toca el Python que ya tengas instalado)")
     print("      (descarga de ~25 MB, puede tardar un par de minutos)")
     installer = os.path.join(BASE_DIR, f"python-{PYTHON_VERSION}-installer.exe")
     try:
@@ -512,6 +558,12 @@ def ensure_dependencies(python_cmd, version_path):
     if result.returncode != 0:
         print("  [WARN] Falló la instalación de algunas dependencias mediante pip:")
         print(result.stderr.strip()[-1500:])
+        # v0.52: sin customtkinter el Core muere con un traceback que nadie entiende: mejor un mensaje claro
+        ctk = subprocess.run(python_cmd + ["-c", "import customtkinter"], capture_output=True, text=True,
+                             creationflags=NO_WINDOW)
+        if ctk.returncode != 0:
+            fail("No se pudieron instalar las librerías de Archie (pip falló). Revisa la conexión a internet "
+                 "y vuelve a abrir Archie.")
         return  # sin sello: se reintenta en el próximo arranque
     with open(stamp_file, 'w', encoding='utf-8') as f:
         f.write(stamp)
