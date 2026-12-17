@@ -1,0 +1,34 @@
+{
+  "_LEEME": "Plantilla (los archivos que empiezan por _ no se cargan). Copia como <id>.json, rellena con los datos reales de la otra tool y apunta la fila CUSTOM en _estadios.json. Archie usa: inputs[*].width / active / pad, flow_blocks, cabinet_height, canvas_mask, offset. canvas_width/height solo se comprueban (manda la hoja).",
+  "id": "luzern-tv-off",
+  "comment": "FC Luzern TV OFF boards 2640x72 (22 cabinets de 120) - RELLENAR",
+  "fps": 60,
+  "canvas_width": 1920,
+  "canvas_height": 1080,
+  "cabinet_height": 72,
+  "canvas_mask": 0,
+  "offset": [
+    0,
+    0
+  ],
+  "flow_blocks": [
+    {
+      "x": 0,
+      "y": 0,
+      "width": 1320,
+      "max_rows": 2
+    }
+  ],
+  "inputs": {
+    "zn01": {
+      "file": "",
+      "active": true,
+      "width": 1320
+    },
+    "zn02": {
+      "file": "",
+      "active": true,
+      "width": 1320
+    }
+  }
+}

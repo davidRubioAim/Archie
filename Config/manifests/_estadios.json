@@ -1,0 +1,54 @@
+{
+    "_formato": "Ver Core/manifests.py. Fila CUSTOM de la hoja -> manifest (nombre del .json de esta carpeta, sin extensión) + extras solo de Archie.",
+    "TSG Hoffenheim": {
+        "manifest": "hoffenheim-test-2",
+        "nota": "Migrado de stadium_overrides.json (v1.20). Brands reservados al inicio del GLL y al final del GLR: no están en el manifest, se mantienen aquí.",
+        "pads_negros": false,
+        "zonas_negras_extra": [
+            [
+                0,
+                3200
+            ],
+            [
+                36160,
+                39360
+            ]
+        ]
+    },
+    "TSG Hoffenheim FEM": {
+        "manifest": "hoffenheim-test-2",
+        "pads_negros": false,
+        "zonas_negras_extra": [
+            [
+                0,
+                3200
+            ],
+            [
+                36160,
+                39360
+            ]
+        ]
+    },
+    "TSG Hoffenheim Women": {
+        "manifest": "hoffenheim-test-2",
+        "pads_negros": false,
+        "zonas_negras_extra": [
+            [
+                0,
+                3200
+            ],
+            [
+                36160,
+                39360
+            ]
+        ]
+    },
+    "FC Luzern - TV OFF (VIP)": {
+        "manifest": "luzern-tv-off",
+        "nota": "Pendiente: copiar aquí luzern-tv-off.json (manifest de la otra tool)."
+    },
+    "FC Luzern - TV OFF (Pitch Facing)": {
+        "manifest": "luzern-tv-off",
+        "nota": "Mismo mapping que VIP (FC Luzern - TV Off Boards_System file.png)."
+    }
+}
