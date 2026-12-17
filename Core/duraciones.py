@@ -66,20 +66,71 @@ def _token(base):
     return (m, seg) if 1 <= seg <= 600 else (None, None)
 
 
+# v1.21: carpetas de duración. Algunas campañas traen cada duración en su subcarpeta de Elements:
+#     Elements\10\ADID-ROLL-261001_ANIM_10_v01.mov · Elements\15\..._ANIM_15_v01.mov · Elements\30\...
+# Esas carpetas ("10", "15s", "30 SEC", "20_seg"...) no son versiones de campaña (C1 / C2): son versiones de
+# duración del mismo ELEMENT. Se agrupan como si estuvieran en la misma carpeta y versiones_de busca también en
+# las carpetas hermanas. Un número solo vale si es una duración típica (no "2" ni "2026").
+_CARPETA_RE = re.compile(r"(\d{1,3}(?:[.,]\d+)?)[ _\-]?(" + _UNIDADES + r")?")
+_CARPETA_SUELTA = {5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 45, 60, 90, 120}
+
+
+def carpeta_duracion(nombre):
+    """Segundos si el nombre de una carpeta es solo una duración ("10", "15s", "30 SEC"); si no, None."""
+    m = _CARPETA_RE.fullmatch(str(nombre or "").strip().upper())
+    if not m:
+        return None
+    try:
+        seg = float(m.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    if m.group(2):
+        return seg if 1 <= seg <= 600 else None
+    return seg if seg in _CARPETA_SUELTA else None
+
+
+def _partes(carpeta):
+    drive, resto = os.path.splitdrive(os.path.abspath(str(carpeta)))
+    return drive, [p for p in re.split(r"[\\/]+", resto) if p]
+
+
+def _carpeta_sin_duracion(carpeta):
+    """La carpeta sin los niveles que son solo una duración (para agrupar las versiones de carpetas hermanas)."""
+    drive, partes = _partes(carpeta)
+    partes = [p for p in partes if carpeta_duracion(p) is None]
+    return os.path.normcase(drive + os.sep + os.sep.join(partes))
+
+
+def _duracion_carpeta(path):
+    """Duración de la carpeta más cercana del archivo que sea solo una duración (o None)."""
+    _, partes = _partes(os.path.dirname(os.path.abspath(str(path))))
+    for p in reversed(partes):
+        seg = carpeta_duracion(p)
+        if seg is not None:
+            return seg
+    return None
+
+
 def duracion_nombre(path):
-    """Segundos que dice el nombre (15 para ..._ANIM_A_15s.mov) o None."""
-    return _token(_base(path))[1]
+    """Segundos que dice el nombre (15 para ..._ANIM_A_15s.mov) o None.
+    v1.21: si el nombre no lo dice, la carpeta de duración en la que está (Elements\\15\\ANIM_A.mov -> 15)."""
+    seg = _token(_base(path))[1]
+    return seg if seg is not None else _duracion_carpeta(path)
 
 
 def clave(path):
-    """Nombre sin el token de duración (para agrupar versiones del mismo ELEMENT) o None si no lleva token."""
+    """Nombre sin el token de duración (para agrupar versiones del mismo ELEMENT) o None si no lleva token.
+    v1.21: la carpeta va sin los niveles de duración (Elements\\10 y Elements\\15 agrupan juntas)."""
     base = _base(path)
     m, _ = _token(base)
     if m is None:
-        return None
-    resto = base[:m.start()] + base[m.end():]
+        if _duracion_carpeta(path) is None:
+            return None
+        resto = base             # sin token en el nombre: la duración la da la carpeta
+    else:
+        resto = base[:m.start()] + base[m.end():]
     resto = re.sub(r"[_\- .]+", "_", resto).strip("_")
-    carpeta = os.path.normcase(os.path.dirname(os.path.abspath(str(path))))
+    carpeta = _carpeta_sin_duracion(os.path.dirname(os.path.abspath(str(path))))
     return carpeta, resto, os.path.splitext(str(path))[1].lower()
 
 
@@ -134,6 +185,24 @@ def _listar(carpeta):
     return nombres
 
 
+def _carpetas_hermanas(carpeta):
+    """La carpeta del ELEMENT y, si está dentro de una carpeta de duración (Elements\\10\\...), la misma ruta
+    en sus carpetas hermanas de duración (Elements\\15\\..., Elements\\30\\...). v1.21"""
+    drive, partes = _partes(carpeta)
+    i = next((k for k in range(len(partes) - 1, -1, -1) if carpeta_duracion(partes[k]) is not None), None)
+    if i is None:
+        return [carpeta]
+    padre = drive + os.sep + os.sep.join(partes[:i])
+    out = [carpeta]
+    for n in _listar(padre):
+        if carpeta_duracion(n) is None or n == partes[i]:
+            continue
+        otra = os.path.join(padre, n, *partes[i + 1:])
+        if os.path.isdir(otra):
+            out.append(otra)
+    return out
+
+
 def versiones_de(path):
     """{"10": ruta, "15": ruta, ...} de las versiones de duración del ELEMENT `path` (buscadas en su carpeta).
     {} si el nombre no lleva duración."""
@@ -142,14 +211,14 @@ def versiones_de(path):
     k = clave(path)
     if k is None:
         return {}
-    carpeta = os.path.dirname(os.path.abspath(path))
     out = {}
-    for n in _listar(carpeta):
-        if n.startswith(".") or not n.lower().endswith(_VIDEO + (".png", ".jpg", ".jpeg")):
-            continue
-        p = os.path.join(carpeta, n)
-        if clave(p) == k:
-            out[_fmt(duracion_nombre(p))] = p
+    for carpeta in _carpetas_hermanas(os.path.dirname(os.path.abspath(path))):
+        for n in _listar(carpeta):
+            if n.startswith(".") or not n.lower().endswith(_VIDEO + (".png", ".jpg", ".jpeg")):
+                continue
+            p = os.path.join(carpeta, n)
+            if clave(p) == k:
+                out.setdefault(_fmt(duracion_nombre(p)), p)
     if not out:
         out[_fmt(duracion_nombre(path))] = path
     return dict(sorted(out.items(), key=lambda kv: float(kv[0])))

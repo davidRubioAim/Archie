@@ -25,7 +25,7 @@ import os
 import re
 
 from auto_import import detectar_tipo, EXTENSIONES_ELEMENTS, _tokens
-from duraciones import representantes  # v1.16
+from duraciones import representantes, carpeta_duracion  # v1.16 · v1.21: carpetas de duración
 from nas_campaigns import REQUIRED, UNICOS, ST_NO_NAS, ST_NOT_FOUND, ST_INCOMPLETE, ST_REVIEW, ST_READY, _isdir_timeout
 
 ST_FOUND = "found"
@@ -125,11 +125,15 @@ def inspeccionar_variantes(nas, code, idiomas=False):
     for path, rel in _listar(ed):
         if detectar_tipo(path) is None:
             continue
-        ver = _version_de(os.path.basename(path)) or (_version_de(rel) if rel else None) or \
-            (rel.split(os.sep)[0] if rel else "")
+        # v1.21: las carpetas que son solo una duración (Elements\\10, Elements\\15s...) no son versiones de
+        # campaña: sus archivos son versiones de duración del mismo ELEMENT (las agrupa duraciones).
+        partes = [x for x in rel.split(os.sep) if x and carpeta_duracion(x) is None] if rel else []
+        rel_v = os.sep.join(partes)
+        ver = _version_de(os.path.basename(path)) or (_version_de(rel_v) if rel_v else None) or \
+            (partes[0] if partes else "")
         lang = idioma_de(os.path.basename(path)) if idiomas else None
         grupos.setdefault((ver, lang), []).append(path)
-        carpetas.setdefault(ver, os.path.join(ed, rel) if rel else ed)
+        carpetas.setdefault(ver, os.path.join(ed, rel_v) if rel_v else ed)
     if not grupos:
         res["status"] = ST_NOT_FOUND
         return res
