@@ -1204,6 +1204,10 @@ def resolver(w_total, h_total, goal_line, cb_width, margin, archivos, base, conf
     pesos = pesos_actuales(config_dir)
     geo = Geometria(w_total, h_total, goal_line, cb_width, base.get("edge_case"))
     logo_w, anim_w = _dims_reales(archivos, h_total)
+    if not base.get("_sin_star"):   # v1.23: RESET del Auto-Solver no usa las ★
+        r = star_parecida(geo, margin, archivos, base, logo_w, anim_w, reglas, pesos, refs)
+        if r:
+            return r
     mejor, evaluados, info = buscar(geo, margin, archivos, base, logo_w, anim_w, reglas, pesos, refs,
                                     dims=_dims_conf(archivos))   # v1.05
     if not mejor:
@@ -1211,6 +1215,56 @@ def resolver(w_total, h_total, goal_line, cb_width, margin, archivos, base, conf
         conf = peor["conf"] if peor else _base_conf(base, reglas)
         return _limpiar(conf), "Auto-Solver (hotspots): WARNING - Stadium too small or crowded. Overlap will occur."
     return _limpiar(mejor["conf"]), _mensaje(mejor, info)
+
+
+SIM_STAR = 0.9   # v1.23: ★ "parecida": mismas strips y caso casi igual -> se reutiliza su config
+
+
+# Claves de la config de una ★ que se reutilizan tal cual en un caso parecido (el resto sale de la interfaz)
+CLAVES_STAR = ("qty_goal", "qty_corner", "qty_cb", "qty_tl", "hide_extreme_edges", "gl_offset", "stretch_limit",
+               "corner_logo", "even_spacing", "max_anim_gl", "max_anim_tl", "invert_order", "qty_gl_under",
+               "qty_tl_under", "under_hotspots", "show_cb")
+
+
+def star_parecida(geo, margin, archivos, base, logo_w, anim_w, reglas, pesos, refs):
+    """v1.23: si hay una ★ con las MISMAS strips (Width / Height / Goal Line / Center Board), el mismo margin y un
+    caso muy parecido (similitud >= SIM_STAR: logo y ANIM ZONES de tamaño parecido), se reutiliza su config tal cual
+    si cabe sin solapes. Así una arquitectura corregida a mano y guardada con ★ se repite en las demás campañas del
+    mismo estadio, en vez de ser solo un voto más entre las referencias parecidas. -> (config, msg) o None."""
+    under = bool(base.get("logo_under"))
+    caso = _rasgos_caso(geo.w, geo.h, geo.gl, geo.cb, logo_w, anim_w, under, bool(base.get("_amplify_caso")))
+    cands = []
+    for r in refs:
+        if r.get("amplify") or (r["w"], r["h"], r["gl"], r["cb"]) != (geo.w, geo.h, geo.gl, geo.cb):
+            continue
+        if bool(r["under"]) != under or int(r["margin"]) != int(margin):
+            continue
+        s = similitud(caso, r["caso"])
+        if s >= SIM_STAR:
+            try:
+                t = os.path.getmtime(r["path"])
+            except OSError:
+                t = 0
+            cands.append((s, t, r))
+    if not cands:
+        return None
+    cands.sort(key=lambda c: (-round(c[0], 3), -c[1]))   # la más parecida; a igualdad, la más reciente
+    dims = _dims_conf(archivos)
+    clase = clase_logo(logo_w / float(max(1, geo.h)), reglas)
+    objetivos = objetivos_por_clase(clase, reglas, geo.cb)
+    for s, _, r in cands:
+        conf = _base_conf(base, reglas)
+        conf.update({k: r["config"][k] for k in CLAVES_STAR if k in r["config"]})
+        if dims:
+            conf["dims"] = dims
+        ev = _evaluar(geo, margin, archivos, conf, logo_w, anim_w, objetivos, pesos, None, 0.0)
+        if ev and not ev["solapa"]:
+            e = ev["estructura"]
+            msg = (f"Auto-Solver: ★ reference {_nombre_corto(r['nombre'])} reused ({s:.0%} similar, same stadium "
+                   f"strips): {e['anims']} Anim Zones, goal logos {e['goal_L']}/{e['goal_R']}.")
+            return _limpiar(conf), msg
+        debug(f"STAR parecida {r['nombre']}: su config no cabe sin solapes en este caso")
+    return None
 
 
 def completar_goal(w_total, h_total, goal_line, cb_width, margin, archivos, config, config_dir=None):

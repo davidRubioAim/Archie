@@ -108,6 +108,7 @@ except Exception:
 # 2. Cargar variables de entorno desde Config
 load_dotenv(os.path.join(CONFIG_DIR, ".env"))
 import refs_sync   # v1.10: base de referencias ★ compartida en el NAS
+import refs_aplicar   # v1.23: ★ exacta o gemela (mismas strips, logo del mismo tamaño)
 refs_sync.sincronizar_en_segundo_plano(CONFIG_DIR)
 load_remote_config(optional=("CAMPAIGN_SHEET_CSV_URL",))  # GEMINI_API_KEY (+ v0.58: URL CSV de la lista de campañas)
 api_key = os.getenv("GEMINI_API_KEY")
@@ -1486,14 +1487,19 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             self.start_preview_render()
 
     def _referencia_exacta(self):
-        """v1.10: referencia ★ guardada para este mismo estadio y este mismo logo -> (nombre, path) o (None, None)."""
+        """v1.10: referencia ★ guardada para este mismo estadio y este mismo logo -> (nombre, path) o (None, None).
+        v1.23: o una ★ gemela (mismas strips, logo del mismo tamaño: otra campaña del mismo estadio)."""
         try:
-            logo = os.path.splitext(os.path.basename(self.archivos_cargados.get("static_logo") or ""))[0]
-            if not logo:
+            dims = tuple(int(self.inputs[k].get() or 0) for k in ("Width", "Height", "Goal Line Size",
+                                                                  "Center Board Width"))
+            if not all(dims[:3]):
                 return None, None
-            _, nombre, path = hotspot_solver.referencia_exacta(self.stadium_selector_global.get() or "stadium",
-                                                               logo, CONFIG_DIR)
-            return nombre, path
+            ref, nivel = refs_aplicar.buscar(self.stadium_selector_global.get() or "stadium",
+                                             self.archivos_cargados, dims, CONFIG_DIR)
+            if not ref:
+                return None, None
+            self._ref_nivel = nivel
+            return ref["nombre"], ref["path"]
         except Exception as e:
             log_error(f"Referencia exacta: {e}")
             return None, None
@@ -1502,6 +1508,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
         # v1.10: con una referencia ★ de este estadio y este logo, se restaura la arquitectura aprobada tal cual
         # (posiciones exactas, en MODO MANUAL si se editó a mano) en vez de volver a calcularla
         nombre, path = self._referencia_exacta() if usar_referencia else (None, None)
+        self._solver_sin_star = not usar_referencia   # v1.23: RESET tampoco reutiliza ★ parecidas
         self._cancel_auto_update()
         self.render_gen += 1  # descarta cualquier render de preview anterior
         self.solver_gen += 1
@@ -1538,7 +1545,9 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             txt = "restored exactly (✋ MANUAL MODE, it was edited by hand)."
         else:
             txt = "restored exactly."
-        msg = f"★ Approved reference for this stadium and logo ({os.path.splitext(nombre)[0]}): {txt}"
+        que = ("this stadium and logo" if getattr(self, "_ref_nivel", "exacta") == "exacta"
+               else "this stadium with a logo of the same size")
+        msg = f"★ Approved reference for {que} ({os.path.splitext(nombre)[0]}): {txt}"
         if avisos:
             msg += "\n• " + "\n• ".join(avisos)
         self.append_chat("System AI", msg)
@@ -1617,6 +1626,7 @@ class MegaStripApp(UiThreadMixin, GlobalDropMixin, JsonImportMixin, ManualModeMi
             "margin_tl": int(self.margin_tl_slider.get()),               # v0.61
             "edge_case": getattr(self, "edge_case_actual", None),        # v0.61: respeta las zonas negras
             "amplify_geo": getattr(self, "amplify_geo_actual", None),    # v0.95: AMPLIFY en el touchline
+            "_sin_star": bool(getattr(self, "_solver_sin_star", False)),  # v1.23: RESET
         }
         return {"w_total": w_total, "h_total": h_total, "goal_line": goal_line, "cb_width": cb_width, "margin": margin,
                 "archivos": copy.deepcopy(self.archivos_cargados), "base": base,

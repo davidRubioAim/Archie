@@ -65,6 +65,8 @@ from nas_campaigns import (NasIndex, safe_name, NOMBRES, raices,  # noqa: E402
 from stadium_loader import load_stadium_library, ROW_SUFFIX, _clean_name  # noqa: E402
 from edge_cases import salidas_system  # noqa: E402  v1.15: System Files de un trabajo
 from elements_variants import inspeccionar_variantes, ST_FOUND  # noqa: E402
+import refs_aplicar  # noqa: E402  v1.23: la ★ también en el Auto Render
+import refs_sync     # noqa: E402
 
 VERSION = "v0.87-worker"
 POLL_S = int(os.getenv("ARCHIE_WORKER_POLL_S") or 30)
@@ -230,6 +232,23 @@ def note_done(code, stadium, rec):
             f"Google Drive (System File, JSON and 3D Preview):\n{rec.get('link', '')}\n\n"
             f"NAS:\n{rec.get('nas', '')}\n\n"
             f"Rendered {rec.get('at', '')}")
+
+
+def es_auto(doc):
+    """v1.23: arquitectura guardada por el worker (no por el PM desde Archie). Las de antes de v1.23 no llevan la
+    marca "auto", pero sí la versión del worker."""
+    meta = (doc or {}).get("archie") or {}
+    if "auto" in meta:
+        return bool(meta["auto"])
+    return str(meta.get("version", "")).endswith("-worker")
+
+
+def fecha(path):
+    """mtime de un fichero con el formato de archie.saved_at, para comparar."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(path)))
+    except OSError:
+        return ""
 
 
 def etiqueta(v):
@@ -434,6 +453,23 @@ class Worker:
             with self.elements_lock:
                 self.elements[code] = (time.time(), info)
         return info
+
+    def sincronizar_refs(self, cada_s=60):
+        """v1.23: trae del NAS las ★ nuevas (copia local Config\\referencias_nas) antes de calcular una arquitectura.
+        Antes el worker solo veía las que había bajado Archie al abrirse en este PC."""
+        ahora = time.time()
+        if ahora - getattr(self, "_refs_at", 0) < cada_s:
+            return
+        self._refs_at = ahora
+        try:
+            res = refs_sync.sincronizar(CONFIG_DIR, migrar=False)
+            nuevas = len(res.get("nuevas") or []) + len(res.get("actualizadas") or [])
+            if nuevas:
+                log.info(f"  STAR referencias del NAS: {nuevas} nuevas o cambiadas")
+            elif res.get("error") and res["error"] != "disabled":
+                log.info(f"  STAR referencias: NAS no disponible ({res['error']}), se usa la copia local")
+        except Exception as e:   # noqa: BLE001
+            log.warning(f"  STAR no se pudieron sincronizar las referencias: {e}")
 
     def olvidar_elements(self, code=None):
         with self.elements_lock:
@@ -770,18 +806,46 @@ class Worker:
             state = cb.CampaignState(code)
             state.files = copy.deepcopy(v["files"])
             doc_prev, path_prev = cb.cargar(self.nas, code, arch_name)
-            if doc_prev:
-                cb.aplicar_documento(state, doc_prev, path_prev, self.nas.root)   # arquitectura guardada por el PM
-                log.info(f"  arquitectura guardada: {path_prev}")
-            else:
-                state.config, state.solver_msg = config_campana(perfil, stadium, state.files, UI_DEFAULTS)
-            datos = cb.construir_datos(perfil, state.files, state.config)
+            # v1.23: la ★ (botón estrella) de este estadio y logo, o de una campaña gemela (mismas strips, logo del
+            # mismo tamaño), manda sobre la arquitectura que guardó el propio worker. Una guardada por el PM desde
+            # Archie solo gana si es más reciente que la ★.
+            self.sincronizar_refs()
+            ref, nivel = None, None
+            try:
+                ref, nivel = refs_aplicar.buscar(stadium, state.files, perfil, CONFIG_DIR)
+            except Exception as e:   # noqa: BLE001  sin ★ se sigue como siempre
+                log.warning(f"  STAR no se pudo buscar la referencia: {e}")
+            usar_prev = bool(doc_prev) and not es_auto(doc_prev) and not (
+                ref and doc_prev["archie"].get("saved_at", "") < fecha(ref["path"]))
+            datos, modo = None, None
+            if ref and not usar_prev:
+                try:
+                    datos, state.config, modo = refs_aplicar.reproducir(
+                        ref["path"], lambda cfg: cb.construir_datos(perfil, state.files, cfg))
+                    state.solver_msg = f"★ {nivel} reference {ref['nombre']} ({modo})"
+                    log.info(f"  STAR referencia {nivel}: {ref['nombre']} · {modo}")
+                except Exception as e:   # noqa: BLE001
+                    log.warning(f"  STAR {ref['nombre']} no se pudo aplicar ({e}): se calcula la automática")
+                    datos = None
+            if datos is None:
+                if usar_prev:
+                    cb.aplicar_documento(state, doc_prev, path_prev, self.nas.root)   # arquitectura guardada por el PM
+                    log.info(f"  arquitectura guardada: {path_prev}")
+                else:
+                    if doc_prev:
+                        log.info(f"  arquitectura automática anterior descartada (se recalcula): {path_prev}")
+                    state.config, state.solver_msg = config_campana(perfil, stadium, state.files, UI_DEFAULTS)
+                    log.info(f"  {state.solver_msg}")
+                datos = cb.construir_datos(perfil, state.files, state.config)
             if not datos:
                 raise RuntimeError("the layout could not be calculated for this stadium")
             doc = cb.documento(datos, state, None, stadium, VERSION)
+            doc["archie"]["auto"] = not usar_prev      # v1.23: hecha por el worker (solver o ★), no por el PM
+            if modo:
+                doc["archie"]["star"] = {"ref": ref["nombre"], "nivel": nivel, "modo": modo}
             if variant:
                 doc["archie"]["variant"] = variant
-            if not doc_prev:
+            if not usar_prev:
                 cb.guardar(doc, self.nas, code, arch_name)  # como Export: queda para abrirla en Archie
 
             base = self.nas.carpeta(code)
